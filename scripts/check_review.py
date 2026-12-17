@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+"""Mechanical checks on one review: the supervisor's first pass, and the worker's self-check.
+
+Usage: .venv/bin/python -I scripts/check_review.py <videoId> [--links]
+
+Checks the report (reviews/*_<id>.md) and the scores row: the job hand-off's ## Log row
+(jobs/<id>.md) if it exists, otherwise the latest log.csv revision for that id.
+Prints ERROR / WARN / OK lines and exits 1 if there are any errors.
+It checks structure, links and arithmetic only. Whether a claim is TRUE is the supervisor's job.
+"""
+import csv
+import io
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from fractions import Fraction
+from math import floor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MARKS = ["✅", "🟡", "❌", "❓"]
+FRONT_KEYS = ["video_id", "url", "title", "channel", "upload_date", "duration", "date_reviewed", "revision", "rubric"]
+VERDICTS = ["Not assessable", "False", "Misleading", "Mixed", "Mostly reliable", "Reliable"]
+MAX_CLAIMS = 15
+LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+
+errors, warns, oks = [], [], []
+err, warn, ok = errors.append, warns.append, oks.append
+
+
+def split_frontmatter(text):
+    if not text.startswith("---"):
+        return {}, text
+    end = text.find("\n---", 3)
+    meta = {}
+    for line in text[3:end].splitlines():
+        if ":" in line and not line.lstrip().startswith("#"):
+            k, v = line.split(":", 1)
+            meta[k.strip()] = v.split("#")[0].strip().strip('"')
+    return meta, text[end + 4:]
+
+
+def section(body, heading):
+    m = re.search(rf"^## {re.escape(heading)}.*?$(.*?)(?=^## |\Z)", body, re.M | re.S)
+    return m.group(1) if m else ""
+
+
+def table_rows(text):
+    for line in text.splitlines():
+        if line.strip().startswith("|"):
+            yield [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def num(v):
+    try:
+        return Fraction(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def expected_scores(row):
+    """Recompute overall accuracy and verdict from the sub-scores (CLAUDE.md rubric; the formulas are unchanged since v2)."""
+    c, p, f, s = (num(row[k]) for k in ("acc_core", "acc_precision", "acc_framing", "acc_sourcing"))
+    auth = num(row["authenticity"])
+    if None in (c, p, f, s):
+        return None, "Not assessable"
+    raw = (40 * c + 20 * p + 25 * f + 15 * s) / 100
+    acc = c if c <= 2 else Fraction(floor(raw * 2 + Fraction(1, 2)), 2)  # round half up to 0.5
+    if c == 1:
+        v = "False"
+    elif c <= 2 or f <= 2 or (auth is not None and auth <= 2):
+        v = "Misleading"
+    elif c == 3 or acc <= 3:
+        v = "Mixed"
+    elif acc == Fraction(7, 2) or f == 3 or p <= 2:
+        v = "Mostly reliable"
+    else:
+        v = "Reliable"
+    return (acc, raw), v
+
+
+def fmt(x):
+    return f"{float(x):g}"
+
+
+RUBRIC = "v3"  # current rubric version (CLAUDE.md); bump together
+
+SOFT_404 = re.compile(r"not found|\b404\b|page you requested|page does not exist|no longer available", re.I)
+
+
+def fetch_link(u):
+    """Return (code, final_url, soft404_reason). code is an int or an exception class name."""
+    req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (fact-check link checker)"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            raw = r.read(65536)
+            ctype = r.headers.get("Content-Type", "")
+            reason = ""
+            if "html" in ctype:
+                head = raw.decode("utf-8", "ignore")
+                m = re.search(r"<title[^>]*>(.*?)</title>", head, re.I | re.S)
+                title = m.group(1).strip() if m else ""
+                text = re.sub(r"(?s)<script.*?</script>|<style.*?</style>|<[^>]+>", " ", head)
+                text = re.sub(r"\s+", " ", text)
+                if SOFT_404.search(title):
+                    reason = f"title '{title[:60]}'"
+                elif len(text) < 3000 and SOFT_404.search(text):  # short page saying "not found"
+                    reason = f"short page: '{SOFT_404.search(text).group(0)}'"
+            return r.status, r.geturl(), reason
+    except urllib.error.HTTPError as e:
+        return e.code, u, ""
+    except urllib.error.URLError as e:  # DNS, TLS, or a timeout wrapped by urllib
+        slow = isinstance(e.reason, TimeoutError) or "timed out" in str(e.reason)
+        return ("TimeoutError" if slow else "URLError"), u, ""
+    except Exception as e:  # timeout while reading, etc.
+        return type(e).__name__, u, ""
+
+
+def check_links(urls):
+    for u in urls:
+        code, final, soft = fetch_link(u)
+        if code == "TimeoutError":
+            code, final, soft = fetch_link(u)  # one retry
+        if isinstance(code, int) and 200 <= code < 400:
+            # Soft 404: HTTP 200 with a "not found" page, or a redirect to the site's homepage.
+            orig_path = urllib.parse.urlparse(u).path.strip("/")
+            final_path = urllib.parse.urlparse(final).path.strip("/")
+            if soft:
+                err(f"link soft 404 ({soft}): {u}")
+            elif orig_path and not final_path:
+                err(f"link redirects to the site homepage (dead page?): {u} -> {final}")
+            continue
+        if code in (401, 403, 429):
+            warn(f"link {code} (bot-blocked? confirm it opens in a browser): {u}")
+        elif code == "TimeoutError":
+            warn(f"link {code} twice (slow or bot-blocking site? confirm it opens in a browser): {u}")
+        else:
+            err(f"link {code}: {u}")
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if len(args) != 1:
+        sys.exit(__doc__)
+    vid = args[0]
+    reports = sorted(ROOT.glob(f"reviews/*_{vid}.md"))
+    if not reports:
+        sys.exit(f"ERROR no report reviews/*_{vid}.md")
+    report = reports[-1]
+    text = report.read_text(encoding="utf-8")
+    meta, body = split_frontmatter(text)
+
+    # Frontmatter
+    missing = [k for k in FRONT_KEYS if not meta.get(k)]
+    if missing:
+        err(f"frontmatter missing: {', '.join(missing)}")
+    if meta.get("video_id") and meta["video_id"] != vid:
+        err(f"frontmatter video_id {meta['video_id']} != {vid}")
+    if meta.get("rubric") != RUBRIC:
+        warn(f"rubric is {meta.get('rubric')!r}, expected {RUBRIC}")
+
+    # Claims table
+    claims = section(body, "Claims checked")
+    rows = list(table_rows(claims))
+    if not rows or [c.lower() for c in rows[0][:5]][:1] != ["#"]:
+        err("claims table header missing (needs columns # | Claim | Core? | Verdict | Source)")
+    data = [r for r in rows if r and r[0].isdigit()]
+    tally = {m: 0 for m in MARKS}
+    core_tally = {m: 0 for m in MARKS}
+    claim_urls = []
+    for r in data:
+        n = r[0]
+        if len(r) < 5:
+            err(f"claim {n}: expected 5 columns, got {len(r)}")
+            continue
+        core = r[2].lower()
+        if core not in ("core", "minor"):
+            err(f"claim {n}: Core? must be 'core' or 'minor', got {r[2]!r}")
+        marks = [m for m in MARKS if m in r[3]]
+        if len(marks) != 1:
+            err(f"claim {n}: verdict must contain exactly one of {' '.join(MARKS)}, got {r[3]!r}")
+        else:
+            tally[marks[0]] += 1
+            if core == "core":
+                core_tally[marks[0]] += 1
+        src = r[4]
+        urls = [u for _, u in LINK_RE.findall(src)]
+        claim_urls += urls
+        if not urls and "No source found" not in src and "Own estimate" not in src:
+            err(f"claim {n}: source cell has no link and no 'No source found' / 'Own estimate' note")
+        if "(" in "".join(urls):
+            err(f"claim {n}: unencoded '(' in a URL (use %28 / %29)")
+    if not data:
+        err("no claim rows found")
+    elif len(data) > MAX_CLAIMS:
+        warn(f"{len(data)} claims; the cap is {MAX_CLAIMS} (reviews before the cap are exempt)")
+    elif len(data) < 5:
+        warn(f"only {len(data)} claims; the workflow asks for 5-15")
+    else:
+        ok(f"{len(data)} claims, all with a verdict and a source")
+    counted = " · ".join(f"{tally[m]} {m}" for m in MARKS)
+    tot = re.search(r"\*\*Totals:\*\*\s*(.+)", claims)
+    if tot:
+        stated = [int(x) for x in re.findall(r"(\d+)\s*[✅🟡❌❓]", tot.group(1))[:4]]
+        if stated != [tally[m] for m in MARKS]:
+            err(f"Totals line says {tot.group(1).split('(')[0].strip()} but the table has {counted}")
+        else:
+            ok(f"totals match the table: {counted}")
+    else:
+        warn(f"no **Totals:** line under the claims table (table has {counted})")
+
+    # Sources section
+    src_links = [u for _, u in LINK_RE.findall(section(body, "Sources"))]
+    dups = sorted({u for u in src_links if src_links.count(u) > 1})
+    for u in dups:
+        err(f"Sources lists a URL twice: {u}")
+    for u in sorted(set(claim_urls) - set(src_links)):
+        err(f"used in claims table but missing from ## Sources: {u}")
+    all_urls = set(LINK_RE.findall(body))
+    all_urls = {u for _, u in all_urls}
+    if src_links and not dups and set(claim_urls) <= set(src_links):
+        ok(f"## Sources has {len(src_links)} unique links covering every claim link")
+
+    # Scores row: an unmerged job hand-off first, else the latest log.csv revision
+    # (once a job is applied, later revisions live only in log.csv).
+    header = next(csv.reader(open(ROOT / "log.csv", encoding="utf-8")))
+    job = ROOT / "jobs" / f"{vid}.md"
+    row, origin = None, None
+    job_applied = job.exists() and re.search(r"^status:\s*applied", job.read_text(encoding="utf-8"), re.M)
+    if job.exists() and not job_applied:
+        m = re.search(r"## Log row.*?```csv\s*\n(.*?)\n```", job.read_text(encoding="utf-8"), re.S)
+        line = m.group(1).strip() if m else ""
+        if not line:
+            err(f"{job.relative_to(ROOT)}: no CSV line under ## Log row")
+        else:
+            vals = next(csv.reader(io.StringIO(line)))
+            if len(vals) != len(header):
+                err(f"job log row has {len(vals)} fields, log.csv has {len(header)} (quote fields with commas)")
+            else:
+                row, origin = dict(zip(header, vals)), "job log row"
+    else:
+        rows_ = [r for r in csv.DictReader(open(ROOT / "log.csv", encoding="utf-8")) if r["video_id"] == vid]
+        if rows_:
+            row, origin = max(rows_, key=lambda r: int(r["revision"] or 0)), "log.csv"
+        else:
+            err(f"no jobs/{vid}.md and no log.csv row for {vid}")
+
+    if row:
+        if row["video_id"] != vid:
+            err(f"{origin}: video_id {row['video_id']} != {vid}")
+        if row["report"] != str(report.relative_to(ROOT)):
+            err(f"{origin}: report column {row['report']!r} != {report.relative_to(ROOT)}")
+        for k in ("acc_core", "acc_precision", "acc_framing", "acc_sourcing", "authenticity", "novelty"):
+            v = num(row[k])
+            if row[k] != "NA" and (v is None or v not in range(1, 6)):
+                err(f"{origin}: {k} must be 1-5 or NA, got {row[k]!r}")
+        for k in ("ai_script", "ai_voice", "ai_visuals", "ai_overall"):
+            v = num(row[k])
+            if v is None or not 0 <= v <= 100:
+                err(f"{origin}: {k} must be 0-100, got {row[k]!r}")
+        if row["confidence"] not in ("high", "medium", "low"):
+            err(f"{origin}: confidence must be high/medium/low, got {row['confidence']!r}")
+        if row["verdict"] not in VERDICTS:
+            err(f"{origin}: unknown verdict {row['verdict']!r}")
+        acc, verdict = expected_scores(row)
+        if acc is None:
+            if row["accuracy"] != "NA":
+                err(f"{origin}: accuracy should be NA when sub-scores are NA")
+        else:
+            if num(row["accuracy"]) != acc[0]:
+                err(f"{origin}: accuracy {row['accuracy']} but formula gives {fmt(acc[1])} -> {fmt(acc[0])}")
+            else:
+                ok(f"accuracy {row['accuracy']} matches the formula ({fmt(acc[1])})")
+        if row["verdict"] != verdict:
+            err(f"{origin}: verdict {row['verdict']!r} but the rules give {verdict!r}")
+        else:
+            ok(f"verdict {verdict!r} matches the rules")
+        # Report's own scores table must agree with the row
+        scores = section(body, "Scores")
+        m = re.search(r"\*\*Accuracy \(overall\)\*\*\s*\|\s*\*\*([\d.]+|NA)", scores)
+        if m and m.group(1) != row["accuracy"] and num(m.group(1)) != num(row["accuracy"]):
+            err(f"report says overall accuracy {m.group(1)}, {origin} says {row['accuracy']}")
+        m = re.search(r"\*\*Verdict\*\*\s*\|\s*\*\*([^*]+)\*\*", scores)
+        if m and m.group(1).strip() != row["verdict"]:
+            err(f"report verdict {m.group(1).strip()!r} != {origin} {row['verdict']!r}")
+        m = re.search(r"\*\*Confidence\*\*\s*\|\s*\*\*([^*]+)\*\*", scores)
+        if m and m.group(1).strip().lower() != row["confidence"]:
+            err(f"report confidence {m.group(1).strip()!r} != {origin} {row['confidence']!r}")
+
+    if "--links" in sys.argv:
+        check_links(sorted(all_urls))
+        if not any(e.startswith("link") for e in errors):
+            ok(f"{len(all_urls)} links checked")
+
+    print(f"Checking {report.relative_to(ROOT)}" + (f" against {origin}" if origin else ""))
+    for e in errors:
+        print("ERROR", e)
+    for w in warns:
+        print("WARN ", w)
+    for o in oks:
+        print("OK   ", o)
+    print(f"RESULT {'FAIL' if errors else 'PASS'}: {len(errors)} error(s), {len(warns)} warning(s)")
+    sys.exit(1 if errors else 0)
+
+
+if __name__ == "__main__":
+    main()

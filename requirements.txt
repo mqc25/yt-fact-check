@@ -1,0 +1,5 @@
+# Python dependencies. Install into .venv with: scripts/setup.sh
+# Update: bump a pin, re-run scripts/setup.sh. yt-dlp needs updating often (YouTube changes break it).
+yt-dlp[default,curl-cffi]==2026.12.12   # scripts/fetch.sh: metadata, transcript, comments
+deno==2.9.9                              # JS runtime yt-dlp needs for YouTube extraction
+Markdown==3.11.4                         # scripts/build_site.py: renders reviews to HTML

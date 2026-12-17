@@ -1,0 +1,120 @@
+# Calibration notes
+
+This file holds what this project has learned about judging videos. Read the whole file before every
+review, and update it after every review (see CLAUDE.md, step 6).
+
+**Tags show where each item came from**, so you can tell tested knowledge from untested assumptions:
+
+- `[seed]`: a starting assumption from general fact-checking practice, not yet seen in a reviewed video.
+- `[learned: <videoId>]`: seen in a review. When a seed item shows up in a review, add the video id to it.
+- Never delete items. If an item turns out wrong, strike it through (`~~…~~`) and add a dated reason.
+
+Contents: 1. Signals by dimension · 2. Precedents · 3. Reference values · 4. Topic benchmarks ·
+5. Rubric changes · 6. Verdict-rule disagreements · 7. Lessons log
+
+---
+
+## 1. Signals by dimension
+
+### Accuracy · core claims: where theses go wrong
+- `[seed]` The thesis rests on a single study, a preprint or an animal or cell-culture result presented as settled human fact.
+- `[seed]` Extraordinary claims ("everything you knew is wrong", a cure, a breakthrough) with no primary source.
+- `[seed]` Claims that trace back only to other YouTubers, podcasts or press releases. Score these ❓, not ✅.
+- `[seed]` A known misconception repeated as fact. Check the topic's misconception list in §4 first.
+
+### Accuracy · precision: where number errors cluster
+- `[seed]` Unit mix-ups: °C vs K, billion vs trillion, per second vs per minute, mass vs molecule count.
+- `[seed]` "X times more" vs "X% more". Also relative vs absolute risk.
+- `[seed]` Dates of "firsts". Discovery dates are often contested or misremembered.
+- **Habit:** recompute any number you can derive yourself (thermal speed, molecule counts, time conversions), and log it in §3.
+
+### Accuracy · framing: red flags for overstatement
+- `[seed]` Hype words: "lying to us", "everything you knew is wrong", "scientists baffled", "the secret to", "finally proven", "cure", "destroys".
+- `[seed]` Numbers without a denominator, or missing a baseline or comparison group.
+- `[seed]` One anecdote or one case standing in for a trend. Correlation presented as cause.
+- `[seed]` Only one side of a debated question is shown, with no mention that it's debated.
+
+### Accuracy · sourcing: what counts as checkable
+- `[seed]` On-screen citations that are too small or too brief to read count only if the paper can be identified from them.
+- `[seed]` A source list that is padded (unrelated links, or only the channel's own videos) doesn't count as a source list.
+
+### Authenticity: deception signals and how to check
+- `[seed]` Footage presented as original but found elsewhere. Check by reverse image search on thumbnails or key frames (Google Lens, TinEye).
+- `[seed]` "Experts" with no findable affiliation or publications. Check by searching name plus field, Google Scholar, or the institution's page.
+- `[seed]` Clips cut mid-sentence or reordered, and quotes without context. Check by finding the original interview or speech.
+- `[seed]` A re-upload of another creator's video, or a channel name that imitates a known brand.
+- `[seed]` A sponsor segment with no "sponsored by" line, or affiliate links that aren't labelled.
+
+### Novelty: how to judge what's "already covered"
+- **Habit:** before scoring, search "<topic> explained" on YouTube and the web. Note the 2–3 best existing treatments in §4.
+- `[seed]` A news hook only ("new study shows…") with no analysis beyond the press release = 3 at most.
+- `[seed]` A compilation of other people's clips, even with commentary = 2 unless the commentary is substantial.
+
+### AI-assist: signals
+These raise the likelihood:
+
+- `[seed]` Script: generic hooks ("In this video we'll explore…"), list-like structure with even pacing, confident claims with no hedging or named sources, the same filler phrases repeated, made-up statistics, "delve / tapestry / testament to" style wording.
+- `[seed]` Voice: flat or perfectly even narration, odd stress on names and numbers, no breaths or mouth sounds, a known TTS voice, the same voice across many unrelated faceless channels.
+- `[seed]` Visuals: stock clips loosely matched to narration, AI image artifacts (hands, text, melting detail), slow zoom on still images, generic AI thumbnails.
+- `[seed]` Channel: very high upload rate, faceless, recently created, topics that jump around for clicks.
+
+These lower the likelihood:
+
+- `[seed]` Corrections pinned in the comments, or a source list in the description.
+
+---
+
+## 2. Precedents: concrete examples for each score level
+
+Use these to compare a new video against past ones. Add a row whenever a score sets or tests a precedent.
+
+| Dimension | Score | Video | Why it got this score |
+|---|---|---|---|
+
+(None yet.) Treat the first reviews at each score level as setting precedent, and explain them carefully.
+
+---
+
+## 3. Reference values: numbers already checked, for reuse
+
+Before searching for a number, check here first. Add every number you verify, with its link.
+If a newer source disagrees, keep both and note it.
+
+| Quantity | Value | Source | Verified in |
+|---|---|---|---|
+
+---
+
+## 4. Topic benchmarks: existing coverage and known misconceptions
+
+Use this to score novelty and to spot repeated myths. One block per topic, added the first time a topic is reviewed.
+
+(None yet.)
+
+---
+
+## 5. Rubric changes
+
+- **v1:** first rubric.
+- **v2:** Accuracy split into `acc_core`, `acc_precision`, `acc_framing` and `acc_sourcing`, each with test-style anchors;
+  the overall score is calculated (0.40/0.20/0.25/0.15, rounded to 0.5, capped at core when core ≤ 2). Precision
+  defines minor slips (under 2×) and major errors (2× or more). Authenticity became a deduction checklist, with sourcing
+  moved to `acc_sourcing`. Novelty and AI-assist bands got explicit tests; the verdict comes from ordered rules; every
+  claim needs a linked source.
+- **v3:** authenticity's "not credited" deduction covers only footage from identifiable other creators (news outlets,
+  broadcasters, YouTubers, documentaries, films) or footage presented as the channel's own. Generic licensed stock
+  needs no credit, and a deduction needs evidence that a clip is someone else's.
+
+---
+
+## 6. Verdict-rule disagreements
+
+Log every case where the rule-based verdict felt wrong. Three similar entries mean the rule needs changing.
+
+(None yet.)
+
+---
+
+## 7. Lessons log (dated, newest last)
+
+(None yet.)

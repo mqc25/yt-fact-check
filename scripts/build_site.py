@@ -1,0 +1,361 @@
+"""Build the static review site into site/ from log.csv, reviews/*.md, channels.md, CALIBRATION.md, CLAUDE.md.
+
+Usage: .venv/bin/python -I scripts/build_site.py
+Re-run after every review. Everything in site/ is generated; don't edit it by hand.
+"""
+import csv
+import html
+import json
+import re
+import shutil
+from collections import defaultdict
+from pathlib import Path
+
+import markdown
+
+ROOT = Path(__file__).resolve().parent.parent
+SITE = ROOT / "site"
+ASSETS = Path(__file__).resolve().parent / "site_assets"
+
+VERDICTS = ["Reliable", "Mostly reliable", "Mixed", "Misleading", "False", "Not assessable"]
+SUBS = [("acc_core", "Core claims"), ("acc_precision", "Precision"),
+        ("acc_framing", "Framing"), ("acc_sourcing", "Sourcing")]
+MARKS = {"✅": "ok", "🟡": "imprecise", "❌": "wrong", "❓": "unverifiable"}
+
+esc = html.escape
+
+
+def md(text: str) -> str:
+    return markdown.markdown(text, extensions=["tables", "fenced_code", "sane_lists"])
+
+
+def split_frontmatter(text: str):
+    meta = {}
+    if text.startswith("---"):
+        _, fm, body = text.split("---", 2)
+        for line in fm.strip().splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                meta[k.strip()] = v.split("#")[0].strip().strip('"')
+        return meta, body
+    return meta, text
+
+
+def section(body: str, heading: str) -> str:
+    m = re.search(rf"^## {re.escape(heading)}\s*$(.*?)(?=^## |\Z)", body, re.S | re.M)
+    return m.group(1) if m else ""
+
+
+def tally_claims(body: str) -> dict:
+    counts = {v: 0 for v in MARKS.values()}
+    core_wrong = 0
+    for line in section(body, "Claims checked").splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 4 or not cells[0].isdigit():
+            continue
+        for mark, name in MARKS.items():
+            if mark in cells[3]:
+                counts[name] += 1
+                if name == "wrong" and cells[2].lower().startswith("core"):
+                    core_wrong += 1
+                break
+    counts["total"] = sum(counts[v] for v in MARKS.values())
+    counts["core_wrong"] = core_wrong
+    return counts
+
+
+def num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def load_videos():
+    rows = list(csv.DictReader((ROOT / "log.csv").open(newline="")))
+    by_id = defaultdict(list)
+    for r in rows:
+        by_id[r["video_id"]].append(r)
+    videos = []
+    for vid, hist in by_id.items():
+        hist.sort(key=lambda r: int(r.get("revision") or 0))
+        cur = dict(hist[-1])
+        cur["history"] = hist
+        report = ROOT / cur.get("report", "") if cur.get("report") else None
+        cur["body"], cur["fm"] = "", {}
+        if report and report.is_file():
+            cur["fm"], cur["body"] = split_frontmatter(report.read_text())
+        cur["claims"] = tally_claims(cur["body"])
+        videos.append(cur)
+    videos.sort(key=lambda v: (v["date_reviewed"], v["video_id"]), reverse=True)
+    return videos
+
+
+def verdict_class(v: str) -> str:
+    return "v-" + re.sub(r"[^a-z]+", "-", (v or "na").lower()).strip("-")
+
+
+def page(title: str, body: str, active: str, depth: int = 0) -> str:
+    up = "../" * depth
+    nav = "".join(
+        f'<a href="{up}{href}" class="{"on" if key == active else ""}">{label}</a>'
+        for key, href, label in [
+            ("index", "index.html", "Reviews"),
+            ("channels", "channels.html", "Channels"),
+            ("calibration", "calibration.html", "Calibration"),
+            ("method", "method.html", "Method"),
+        ]
+    )
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{esc(title)} · YouTube Fact-Check</title>
+<link rel="stylesheet" href="{up}assets/style.css">
+</head><body>
+<header class="top"><div class="wrap">
+<a class="brand" href="{up}index.html"><span class="dot"></span>Fact-Check Log</a>
+<nav>{nav}</nav></div></header>
+<main class="wrap">{body}</main>
+<footer class="wrap foot">Generated from <code>log.csv</code> and <code>reviews/</code>. Re-run <code>scripts/build_site.py</code> after each review.</footer>
+<script src="{up}assets/app.js"></script>
+</body></html>"""
+
+
+def score_tile(label, value, scale="/5", kind="score"):
+    v = num(value)
+    shown = "NA" if v is None else (f"{v:g}%" if kind == "ai" else f"{v:g}")
+    level = ""
+    if v is not None and kind == "score":
+        level = "hi" if v >= 4 else "mid" if v >= 3 else "lo"
+    if v is not None and kind == "ai":
+        level = "lo-ai" if v < 30 else "mid-ai" if v < 70 else "hi-ai"
+    suffix = scale if kind == "score" and v is not None else ""
+    return f'<div class="tile {level}"><div class="tl">{label}</div><div class="tv">{shown}<small>{suffix}</small></div></div>'
+
+
+def claims_bar(c: dict) -> str:
+    if not c["total"]:
+        return '<span class="muted">no claims table</span>'
+    segs = "".join(
+        f'<span class="seg {k}" style="flex:{c[k]}" title="{c[k]} {k}"></span>'
+        for k in MARKS.values() if c[k]
+    )
+    legend = " ".join(
+        f'<span class="lg {k}">{m} {c[k]}</span>' for m, k in MARKS.items() if c[k]
+    )
+    return f'<div class="cbar">{segs}</div><div class="legend">{legend}</div>'
+
+
+def breakdown(v: dict) -> str:
+    if all(num(v.get(k)) is None for k, _ in SUBS):
+        return ""
+    bars = ""
+    for k, label in SUBS:
+        x = num(v.get(k))
+        lv = "" if x is None else "hi" if x >= 4 else "mid" if x >= 3 else "lo"
+        w = 0 if x is None else x / 5 * 100
+        bars += (f'<div class="sub-row"><span class="sub-l">{label}</span>'
+                 f'<span class="sub-track"><span class="sub-fill {lv}" style="width:{w:.0f}%"></span></span>'
+                 f'<span class="sub-v">{"NA" if x is None else f"{x:g}"}<small>/5</small></span></div>')
+    acc = num(v.get("accuracy"))
+    return (f'<section class="card"><h3>Accuracy breakdown <span class="muted">→ {"NA" if acc is None else f"{acc:g}"}/5 overall'
+            f' (0.40·core + 0.20·precision + 0.25·framing + 0.15·sourcing)</span></h3>{bars}</section>')
+
+
+def build_video_page(v: dict) -> str:
+    vid = v["video_id"]
+    body = v["body"]
+    body = re.sub(r"^# .*$", "", body, count=1, flags=re.M)  # title shown in header
+    rendered = md(body)
+    hist_rows = "".join(
+        f"<tr><td>{esc(h['revision'])}</td><td>{esc(h['date_reviewed'])}</td>"
+        f"<td>{esc(h['accuracy'])}</td><td class='muted'>{esc('/'.join(h.get(k) or '–' for k, _ in SUBS))}</td><td>{esc(h['authenticity'])}</td><td>{esc(h['novelty'])}</td>"
+        f"<td>{esc(h['ai_overall'])}%</td><td>{esc(h['rubric'])}</td><td><span class='badge {verdict_class(h['verdict'])}'>{esc(h['verdict'])}</span></td>"
+        f"<td>{esc(h['note'])}</td></tr>"
+        for h in reversed(v["history"])
+    )
+    evidence = esc(v.get("evidence", ""))
+    content = f"""
+<p class="crumbs"><a href="../index.html">Reviews</a> / {esc(v['channel'])}</p>
+<section class="hero">
+  <a class="thumb" href="{esc(v['url'])}" target="_blank" rel="noopener">
+    <img src="https://i.ytimg.com/vi/{esc(vid)}/hqdefault.jpg" alt="" loading="lazy"><span class="play">▶ Watch on YouTube</span></a>
+  <div class="hero-info">
+    <h1>{esc(v['title'])}</h1>
+    <p class="meta"><a href="../channels.html#{esc(slug(v['channel']))}">{esc(v['channel'])}</a>
+      · uploaded {esc(v['upload_date'])} · {esc(v['duration'])} · {esc(v['topic'])}</p>
+    <div class="verdict-row"><span class="badge big {verdict_class(v['verdict'])}">{esc(v['verdict'])}</span>
+      <span class="conf">Confidence: <b>{esc(v['confidence'])}</b></span></div>
+    <div class="tiles">
+      {score_tile('Accuracy', v['accuracy'])}
+      {score_tile('Authenticity', v['authenticity'])}
+      {score_tile('Novelty', v['novelty'])}
+      {score_tile('AI-assist', v['ai_overall'], kind='ai')}
+    </div>
+    <div class="ai-split">AI split — script {esc(v['ai_script'])}% · voice {esc(v['ai_voice'])}% · visuals {esc(v['ai_visuals'])}%</div>
+  </div>
+</section>
+{breakdown(v)}
+<section class="card claims-sum"><h3>Claims checked ({v['claims']['total']})</h3>{claims_bar(v['claims'])}</section>
+<section class="card small-meta">
+  <div><span>Reviewed</span>{esc(v['date_reviewed'])}</div>
+  <div><span>Revision</span>{esc(v['revision'])}</div>
+  <div><span>Rubric</span>{esc(v['rubric'])}</div>
+  <div class="wide"><span>Evidence used</span>{evidence}</div>
+</section>
+<article class="report">{rendered}</article>
+<section class="card"><h3>Revision history</h3>
+<div class="tablewrap"><table><thead><tr><th>Rev</th><th>Date</th><th>Acc</th><th>Core/Prec/Frame/Src</th><th>Auth</th><th>Nov</th><th>AI</th><th>Rubric</th><th>Verdict</th><th>Note</th></tr></thead>
+<tbody>{hist_rows}</tbody></table></div></section>
+"""
+    return page(v["title"], content, "index", depth=1)
+
+
+def slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
+def build_index(videos) -> str:
+    data = [
+        {
+            "id": v["video_id"], "title": v["title"], "channel": v["channel"], "url": v["url"],
+            "topic": v["topic"], "upload": v["upload_date"], "reviewed": v["date_reviewed"],
+            "duration": v["duration"], "acc": num(v["accuracy"]), "auth": num(v["authenticity"]),
+            "nov": num(v["novelty"]), "ai": num(v["ai_overall"]), "verdict": v["verdict"],
+            "vclass": verdict_class(v["verdict"]), "conf": v["confidence"], "note": v["note"],
+            "rev": v["revision"], "claims": v["claims"], "rubric": v.get("rubric", ""),
+            "subs": {k: num(v.get(k)) for k, _ in SUBS},
+        }
+        for v in videos
+    ]
+    channels = sorted({v["channel"] for v in videos})
+    verdict_counts = {k: sum(1 for v in videos if v["verdict"] == k) for k in VERDICTS}
+    accs = [num(v["accuracy"]) for v in videos if num(v["accuracy"]) is not None]
+    ais = [num(v["ai_overall"]) for v in videos if num(v["ai_overall"]) is not None]
+    total_claims = sum(v["claims"]["total"] for v in videos)
+    wrong_claims = sum(v["claims"]["wrong"] for v in videos)
+    vbar = "".join(
+        f'<span class="seg {verdict_class(k)}" style="flex:{n}" title="{k}: {n}"></span>'
+        for k, n in verdict_counts.items() if n
+    )
+    vlegend = " ".join(
+        f'<span class="lg"><i class="sw {verdict_class(k)}"></i>{k} {n}</span>'
+        for k, n in verdict_counts.items() if n
+    )
+    avg = lambda xs: f"{sum(xs) / len(xs):.1f}" if xs else "–"
+    opts_v = "".join(f'<option>{esc(k)}</option>' for k in VERDICTS)
+    opts_c = "".join(f'<option>{esc(c)}</option>' for c in channels)
+    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    content = f"""
+<section class="stats">
+  <div class="stat"><div class="sv">{len(videos)}</div><div class="sl">videos reviewed</div></div>
+  <div class="stat"><div class="sv">{len(channels)}</div><div class="sl">channels</div></div>
+  <div class="stat"><div class="sv">{avg(accs)}<small>/5</small></div><div class="sl">avg accuracy</div></div>
+  <div class="stat"><div class="sv">{avg(ais)}<small>%</small></div><div class="sl">avg AI-assist</div></div>
+  <div class="stat"><div class="sv">{total_claims}</div><div class="sl">claims checked · {wrong_claims} wrong</div></div>
+  <div class="stat wide"><div class="sl">verdicts</div><div class="cbar">{vbar}</div><div class="legend">{vlegend}</div></div>
+</section>
+<section class="filters">
+  <input id="q" type="search" placeholder="Search title, channel, topic, notes…">
+  <select id="fv"><option value="">All verdicts</option>{opts_v}</select>
+  <select id="fc"><option value="">All channels</option>{opts_c}</select>
+  <select id="sort">
+    <option value="reviewed">Newest review</option>
+    <option value="upload">Newest upload</option>
+    <option value="acc-">Accuracy: low → high</option>
+    <option value="acc">Accuracy: high → low</option>
+    <option value="ai">AI-assist: high → low</option>
+    <option value="acc_core">Weakest core claims</option>
+    <option value="acc_precision">Weakest precision</option>
+    <option value="acc_framing">Weakest framing</option>
+    <option value="acc_sourcing">Weakest sourcing</option>
+    <option value="wrong">Most wrong claims</option>
+  </select>
+  <span id="count" class="muted"></span>
+</section>
+<section id="list" class="list"></section>
+<script id="data" type="application/json">{payload}</script>
+"""
+    return page("Reviews", content, "index")
+
+
+def build_channels(videos) -> str:
+    notes = {}
+    cm = ROOT / "channels.md"
+    if cm.exists():
+        for line in cm.read_text().splitlines():
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) >= 7 and cells[0] not in ("Channel",) and not set(cells[0]) <= set("-"):
+                notes[cells[0].split("(")[0].strip()] = {"who": cells[2], "notes": cells[6], "handle": cells[1]}
+    groups = defaultdict(list)
+    for v in videos:
+        groups[v["channel"]].append(v)
+    cards = []
+    for ch, vs in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+        def avg(key):
+            xs = [num(x[key]) for x in vs if num(x[key]) is not None]
+            return f"{sum(xs) / len(xs):.1f}" if xs else "–"
+        n = notes.get(ch, {})
+        items = "".join(
+            f'<li><a href="v/{esc(x["video_id"])}.html">{esc(x["title"])}</a> '
+            f'<span class="badge {verdict_class(x["verdict"])}">{esc(x["verdict"])}</span></li>'
+            for x in vs
+        )
+        cards.append(f"""
+<section class="card channel" id="{slug(ch)}">
+  <h2>{esc(ch)} <span class="muted">{esc(n.get('handle', ''))}</span></h2>
+  <p class="muted">{esc(n.get('who', ''))}</p>
+  <div class="tiles">
+    {score_tile('Videos', len(vs), scale='', kind='count')}
+    {score_tile('Avg accuracy', avg('accuracy'))}
+    {score_tile('Avg core', avg('acc_core'))}
+    {score_tile('Avg precision', avg('acc_precision'))}
+    {score_tile('Avg framing', avg('acc_framing'))}
+    {score_tile('Avg sourcing', avg('acc_sourcing'))}
+    {score_tile('Avg authenticity', avg('authenticity'))}
+    {score_tile('Avg novelty', avg('novelty'))}
+    {score_tile('Avg AI-assist', avg('ai_overall'), kind='ai')}
+  </div>
+  {'<p class="note">' + esc(n['notes']) + '</p>' if n.get('notes') else ''}
+  <ul class="vids">{items}</ul>
+</section>""")
+    return page("Channels", "<h1>Channels</h1>" + "".join(cards), "channels")
+
+
+def link_videos(html_text: str, ids: set) -> str:
+    """Point reviews/*.md links at the video pages, and link bare video ids in text."""
+    html_text = re.sub(r'href="reviews/[^"]*?_([A-Za-z0-9_-]{11})\.md"', r'href="v/\1.html"', html_text)
+    if not ids:
+        return html_text
+    pat = re.compile(r"(?<![\w/-])(" + "|".join(map(re.escape, ids)) + r")(?![\w-])")
+    parts = re.split(r"(<a\b.*?</a>|<[^>]+>)", html_text, flags=re.S)
+    return "".join(
+        part if part.startswith("<") else pat.sub(r'<a href="v/\1.html">\1</a>', part)
+        for part in parts
+    )
+
+
+def build_doc(path: Path, title: str, key: str, only_from: str | None = None, ids: set = frozenset()) -> str:
+    text = path.read_text() if path.exists() else ""
+    if only_from and only_from in text:
+        text = text[text.index(only_from):]
+    return page(title, f'<article class="report doc">{link_videos(md(text), set(ids))}</article>', key)
+
+
+def main():
+    videos = load_videos()
+    if SITE.exists():
+        shutil.rmtree(SITE)
+    (SITE / "v").mkdir(parents=True)
+    shutil.copytree(ASSETS, SITE / "assets")
+    (SITE / "index.html").write_text(build_index(videos))
+    (SITE / "channels.html").write_text(build_channels(videos))
+    (SITE / "calibration.html").write_text(build_doc(ROOT / "CALIBRATION.md", "Calibration", "calibration", ids={v["video_id"] for v in videos}))
+    (SITE / "method.html").write_text(build_doc(ROOT / "CLAUDE.md", "Method", "method", only_from="## Rubric"))
+    for v in videos:
+        (SITE / "v" / f"{v['video_id']}.html").write_text(build_video_page(v))
+    print(f"Built {len(videos)} video page(s) into {SITE}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,27 @@
+# Python environment (recreate with scripts/setup.sh)
+.venv/
+__pycache__/
+*.pyc
+
+# Raw downloads: can be deleted and fetched again (scripts/fetch.sh)
+cache/
+
+# Generated website: rebuild with scripts/build_site.py
+site/
+
+# Local-only Claude Code settings
+.claude/settings.local.json
+
+# Local secrets (GitHub token for publishing). Never commit.
+.secrets/
+
+# Local web-server config: holds this machine's absolute path. Recreate: lws init ytreview --dir ./site
+lws.caddy
+
+# Review data: local-only, never published (fresh clones start from templates/data/ via scripts/setup.sh)
+/log.csv
+/channels.md
+/issues.md
+/CALIBRATION.md
+/reviews/
+/jobs/
