@@ -143,6 +143,10 @@ at the same time, and the supervisor serialises all shared-file changes.
      (**Browser fallback** below). **Save the transcript at once** to `cache/<id>/transcript.txt` (plus
      `meta.md` with title, channel, date, length, description), before extracting claims. A context reset
      must never force a second fetch.
+   - If the description links a source list in a Google Doc, save it as text: `curl -sL
+     "https://docs.google.com/document/d/<docId>/export?format=txt" -o cache/<id>/source_list.txt`. Quotes in it help
+     find a passage, but they are the channel's own: confirm against the source itself where it can be opened, and
+     say so when it can't.
    - Plain web fetch of the watch page returns only the page frame. oEmbed
      (`youtube.com/oembed?url=…&format=json`) does give the title and channel.
    - Use web search for checking the claims themselves.
@@ -174,7 +178,7 @@ at the same time, and the supervisor serialises all shared-file changes.
 5. **Score** using the rubric below (calculate `accuracy` and the verdict with the formulas; show the arithmetic in the report), then write `reviews/<date>_<id>.md` from the template.
 6. **Write the job hand-off** `jobs/<id>.md` from `templates/job.md`:
    - the `log.csv` row as one CSV line that matches the `log.csv` header exactly (26 fields, revision 0,
-     rubric v3; quote fields containing commas);
+     rubric v4; quote fields containing commas);
    - the 3 most important findings;
    - the proposed `channels.md` row or change;
    - proposed `CALIBRATION.md` additions, **only what is new** (a signal not already listed, a score level or
@@ -209,7 +213,7 @@ Work in **your own new tab** (other workers may share the browser) and close it 
 - Frames: mute the video and wait until `.ad-showing` is gone (pre-roll ads block seeking), inject CSS hiding
   `.ytp-caption-window-container` and the player controls, then set `video.currentTime` and screenshot, 5–7 times.
 
-## Rubric (v3)
+## Rubric (v4)
 
 Every score gets a one-line reason. Scores are whole numbers 1–5 (5 = best) unless noted.
 The anchors below are tests, not vibes: pick the **highest level whose test the video fully passes**.
@@ -259,7 +263,8 @@ Interviewees' numbers count the same as the host's: the channel chose to include
 | 2 | Main claims presented as fact with no attribution |
 | 1 | Fake, misattributed or misrepresented sources |
 
-**`accuracy` (overall)** = 0.40·core + 0.20·precision + 0.25·framing + 0.15·sourcing, **rounded to the nearest 0.5**.
+**`accuracy` (overall)** = 0.40·core + 0.20·precision + 0.25·framing + 0.15·sourcing, **not rounded** (v4): keep
+the exact value, written with two decimals (3.75, 3.80, 4.00).
 Cap: if `acc_core` ≤ 2, then `accuracy` = `acc_core`. Good sourcing can't rescue a false thesis.
 `NA` for all five scores when there are no checkable factual claims (opinion, entertainment).
 
@@ -305,9 +310,11 @@ AI help isn't automatically bad: this measures likelihood, not quality.
 1. `Not assessable`: accuracy is NA
 2. `False`: `acc_core` = 1
 3. `Misleading`: `acc_core` ≤ 2, **or** `acc_framing` ≤ 2, **or** authenticity ≤ 2
-4. `Mixed`: `acc_core` = 3, **or** `accuracy` ≤ 3
-5. `Mostly reliable`: `accuracy` = 3.5, **or** `acc_framing` = 3, **or** `acc_precision` ≤ 2
-6. `Reliable`: everything else (which means core ≥ 4, accuracy ≥ 4, framing ≥ 4, precision ≥ 3, authenticity ≥ 3)
+4. `Mixed`: `acc_core` = 3, **or** `accuracy` < 3.25
+5. `Mostly reliable`: `accuracy` < 3.75, **or** `acc_framing` = 3, **or** `acc_precision` ≤ 2
+6. `Reliable`: everything else (which means core ≥ 4, accuracy ≥ 3.75, framing ≥ 4, precision ≥ 3, authenticity ≥ 3)
+
+The 3.25 and 3.75 cutoffs are where v3's rounding to 0.5 flipped, so v4 gives the same verdicts as v3.
 
 If judgment disagrees with the rule, keep the rule's verdict, explain the disagreement in the report,
 and add it to `CALIBRATION.md` §6. Repeated disagreements are how the rubric gets fixed.
@@ -326,5 +333,5 @@ Always say what couldn't be inspected (for example, visuals not viewed), even wh
 - Prefer primary sources. If a claim can only be checked against other YouTubers, it counts as ❓.
 - Keep scoring consistent with past rows. If a new score breaks an earlier precedent on purpose,
   say why in `CALIBRATION.md`.
-- Bump the rubric version (v2 → v3, and `RUBRIC` in `scripts/check_review.py`) when the rubric changes, and record it in `CALIBRATION.md`. The `rubric` column in `log.csv` tracks which version each row used.
+- Bump the rubric version (v3 → v4, and `RUBRIC` in `scripts/check_review.py`) when the rubric changes, and record it in `CALIBRATION.md`. The `rubric` column in `log.csv` tracks which version each row used.
 - Never claim a step you couldn't do (no frames viewed, no search tool): say so in the report and lower confidence where the rubric says to.

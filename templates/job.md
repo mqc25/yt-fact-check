@@ -10,7 +10,7 @@ submitted: YYYY-MM-DD
 
 ## Log row
 
-One CSV line matching the `log.csv` header (26 fields, revision 0, rubric v3). Quote fields that contain commas.
+One CSV line matching the `log.csv` header (26 fields, revision 0, rubric v4). Quote fields that contain commas.
 
 ```csv
 

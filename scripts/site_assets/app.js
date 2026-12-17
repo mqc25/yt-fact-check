@@ -7,9 +7,10 @@
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
-  function lvl(x) { return x == null ? "" : x >= 4 ? "hi" : x >= 3 ? "mid" : "lo"; }
+  // Exact accuracy (rubric v4) uses the cutoffs where v3's rounding to 0.5 flipped: 3.75 and 2.75.
+  function lvl(x, acc) { const [hi, mid] = acc ? [3.75, 2.75] : [4, 3]; return x == null ? "" : x >= hi ? "hi" : x >= mid ? "mid" : "lo"; }
   function pill(label, x, suffix) {
-    return `<span class="pill ${suffix ? "" : lvl(x)}">${label} <b>${x == null ? "NA" : x + (suffix || "")}</b></span>`;
+    return `<span class="pill ${suffix ? "" : lvl(x, label === "Acc")}">${label} <b>${x == null ? "NA" : x + (suffix || "")}</b></span>`;
   }
   function mini(c) {
     if (!c.total) return "";

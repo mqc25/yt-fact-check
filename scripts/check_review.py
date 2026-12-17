@@ -61,20 +61,25 @@ def num(v):
 
 
 def expected_scores(row):
-    """Recompute overall accuracy and verdict from the sub-scores (AGENTS.md rubric; the formulas are unchanged since v2)."""
+    """Recompute overall accuracy and verdict from the sub-scores (AGENTS.md rubric).
+
+    v2/v3 round accuracy half up to 0.5; v4 keeps the exact value. The verdicts are the same either way:
+    v4's cutoffs (3.25, 3.75) sit exactly where the 0.5 rounding flipped.
+    """
     c, p, f, s = (num(row[k]) for k in ("acc_core", "acc_precision", "acc_framing", "acc_sourcing"))
     auth = num(row["authenticity"])
     if None in (c, p, f, s):
         return None, "Not assessable"
     raw = (40 * c + 20 * p + 25 * f + 15 * s) / 100
-    acc = c if c <= 2 else Fraction(floor(raw * 2 + Fraction(1, 2)), 2)  # round half up to 0.5
+    exact = row.get("rubric") not in ("v1", "v2", "v3")
+    acc = c if c <= 2 else raw if exact else Fraction(floor(raw * 2 + Fraction(1, 2)), 2)
     if c == 1:
         v = "False"
     elif c <= 2 or f <= 2 or (auth is not None and auth <= 2):
         v = "Misleading"
-    elif c == 3 or acc <= 3:
+    elif c == 3 or raw < Fraction(13, 4):  # v3: rounded accuracy <= 3
         v = "Mixed"
-    elif acc == Fraction(7, 2) or f == 3 or p <= 2:
+    elif raw < Fraction(15, 4) or f == 3 or p <= 2:  # v3: rounded accuracy = 3.5
         v = "Mostly reliable"
     else:
         v = "Reliable"
@@ -85,7 +90,7 @@ def fmt(x):
     return f"{float(x):g}"
 
 
-RUBRIC = "v3"  # current rubric version (AGENTS.md); bump together
+RUBRIC = "v4"  # current rubric version (AGENTS.md); bump together
 
 SOFT_404 = re.compile(r"not found|\b404\b|page you requested|page does not exist|no longer available", re.I)
 # A redirect to another host matching this is a bot wall (federalregister.gov -> unblock.federalregister.gov), not a dead page.

@@ -126,7 +126,8 @@ def score_tile(label, value, scale="/5", kind="score"):
     shown = "NA" if v is None else (f"{v:g}%" if kind == "ai" else f"{v:g}")
     level = ""
     if v is not None and kind == "score":
-        level = "hi" if v >= 4 else "mid" if v >= 3 else "lo"
+        hi, mid = (3.75, 2.75) if label.endswith("ccuracy") else (4, 3)  # exact accuracy (v4): v3's rounding cutoffs
+        level = "hi" if v >= hi else "mid" if v >= mid else "lo"
     if v is not None and kind == "ai":
         level = "lo-ai" if v < 30 else "mid-ai" if v < 70 else "hi-ai"
     suffix = scale if kind == "score" and v is not None else ""

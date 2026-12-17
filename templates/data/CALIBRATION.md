@@ -104,6 +104,8 @@ Use this to score novelty and to spot repeated myths. One block per topic, added
 - **v3:** authenticity's "not credited" deduction covers only footage from identifiable other creators (news outlets,
   broadcasters, YouTubers, documentaries, films) or footage presented as the channel's own. Generic licensed stock
   needs no credit, and a deduction needs evidence that a clip is someone else's.
+- **v4:** overall `accuracy` is no longer rounded to 0.5; it is the exact weighted score (two decimals). The verdict
+  cutoffs moved to where rounding used to flip (Mixed below 3.25; Mostly reliable below 3.75), so verdicts are unchanged.
 
 ---
 
