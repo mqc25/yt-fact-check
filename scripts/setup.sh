@@ -28,10 +28,13 @@ fi
 
 "$PY" -m pip install --quiet --upgrade -r "$ROOT/requirements.txt"
 
+# Put the bundled ffmpeg (imageio-ffmpeg) on the venv's PATH as .venv/bin/ffmpeg, for scripts/frames.py.
+ln -sf "$("$PY" -I -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" "$VENV/bin/ffmpeg"
+
 # Review data is local-only (git-ignored). On a fresh clone, start from the empty templates.
 mkdir -p "$ROOT/reviews" "$ROOT/jobs"
 for f in log.csv channels.md issues.md CALIBRATION.md; do
   [[ -e "$ROOT/$f" ]] || { cp "$ROOT/templates/data/$f" "$ROOT/$f"; echo "Created $f from templates/data/"; }
 done
 echo "Ready: $VENV"
-"$VENV/bin/yt-dlp" --version | sed 's/^/yt-dlp /'
+echo "Next: .venv/bin/python -I scripts/doctor.py   (checks the tools and what your agent needs)"

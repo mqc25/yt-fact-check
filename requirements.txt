@@ -3,3 +3,4 @@
 yt-dlp[default,curl-cffi]==2026.12.12   # scripts/fetch.sh: metadata, transcript, comments
 deno==2.9.9                              # JS runtime yt-dlp needs for YouTube extraction
 Markdown==3.11.4                         # scripts/build_site.py: renders reviews to HTML
+imageio-ffmpeg==0.8.2                    # scripts/frames.py: bundled ffmpeg binary for frame sampling

@@ -11,12 +11,23 @@ channels.md, CALIBRATION.md and issues.md are NOT touched: those need judgment, 
 """
 import csv
 import io
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def page_link(vid: str) -> str:
+    """The review page's address: SITE_URL if set, else a local web-server config (lws.caddy), else the file."""
+    base = os.environ.get("SITE_URL", "").rstrip("/")
+    caddy = ROOT / "lws.caddy"
+    if not base and caddy.exists():
+        m = re.search(r"https?://[A-Za-z0-9.-]+", caddy.read_text(encoding="utf-8"))
+        base = m.group(0) if m else ""
+    return f"{base}/v/{vid}.html" if base else (ROOT / "site" / "v" / f"{vid}.html").as_uri()
 
 
 def main():
@@ -45,7 +56,7 @@ def main():
     print(f"appended {rec['video_id']} rev {rec['revision']} to log.csv; job marked applied")
 
     subprocess.run([sys.executable, "-I", str(ROOT / "scripts/build_site.py")], cwd=ROOT, check=True)
-    print(f"page: http://ytreview.local/v/{vid}.html")
+    print(f"page: {page_link(vid)}")
     print("still to do by hand: channels.md, CALIBRATION.md, issues.md")
 
 

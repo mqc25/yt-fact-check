@@ -46,7 +46,7 @@ Scores where you hesitated between two levels, and why. The supervisor re-checks
 ## Issues encountered
 
 Types: `tool` (fetch, browser, search failure) · `source` (dead link, paywall, contradicting sources) ·
-`rule` (CLAUDE.md or rubric unclear or conflicting) · `script` (check or build script bug) · `other`.
+`rule` (AGENTS.md or rubric unclear or conflicting) · `script` (check or build script bug) · `other`.
 
 | # | Type | What happened | Evidence | Suggested fix |
 |---|---|---|---|---|

@@ -61,7 +61,7 @@ def num(v):
 
 
 def expected_scores(row):
-    """Recompute overall accuracy and verdict from the sub-scores (CLAUDE.md rubric; the formulas are unchanged since v2)."""
+    """Recompute overall accuracy and verdict from the sub-scores (AGENTS.md rubric; the formulas are unchanged since v2)."""
     c, p, f, s = (num(row[k]) for k in ("acc_core", "acc_precision", "acc_framing", "acc_sourcing"))
     auth = num(row["authenticity"])
     if None in (c, p, f, s):
@@ -85,7 +85,7 @@ def fmt(x):
     return f"{float(x):g}"
 
 
-RUBRIC = "v3"  # current rubric version (CLAUDE.md); bump together
+RUBRIC = "v3"  # current rubric version (AGENTS.md); bump together
 
 SOFT_404 = re.compile(r"not found|\b404\b|page you requested|page does not exist|no longer available", re.I)
 

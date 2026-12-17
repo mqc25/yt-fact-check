@@ -15,7 +15,7 @@ site/
 # Local secrets (GitHub token for publishing). Never commit.
 .secrets/
 
-# Local web-server config: holds this machine's absolute path. Recreate: lws init ytreview --dir ./site
+# Machine-specific local web-server config (absolute paths)
 lws.caddy
 
 # Review data: local-only, never published (fresh clones start from templates/data/ via scripts/setup.sh)

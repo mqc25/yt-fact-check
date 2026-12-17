@@ -1,4 +1,4 @@
-"""Build the static review site into site/ from log.csv, reviews/*.md, channels.md, CALIBRATION.md, CLAUDE.md.
+"""Build the static review site into site/ from log.csv, reviews/*.md, channels.md, CALIBRATION.md, AGENTS.md.
 
 Usage: .venv/bin/python -I scripts/build_site.py
 Re-run after every review. Everything in site/ is generated; don't edit it by hand.
@@ -351,7 +351,7 @@ def main():
     (SITE / "index.html").write_text(build_index(videos))
     (SITE / "channels.html").write_text(build_channels(videos))
     (SITE / "calibration.html").write_text(build_doc(ROOT / "CALIBRATION.md", "Calibration", "calibration", ids={v["video_id"] for v in videos}))
-    (SITE / "method.html").write_text(build_doc(ROOT / "CLAUDE.md", "Method", "method", only_from="## Rubric"))
+    (SITE / "method.html").write_text(build_doc(ROOT / "AGENTS.md", "Method", "method", only_from="## Rubric"))
     for v in videos:
         (SITE / "v" / f"{v['video_id']}.html").write_text(build_video_page(v))
     print(f"Built {len(videos)} video page(s) into {SITE}")

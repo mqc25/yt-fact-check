@@ -1,0 +1,88 @@
+# yt-fact-check
+
+An AI-agent workspace for fact-checking YouTube videos. Paste a link and the agent:
+
+- pulls the transcript, channel info and sample frames;
+- checks the video's main claims against linked primary sources;
+- scores **accuracy**, **authenticity**, **novelty** and **AI-assist likelihood** with a fixed rubric;
+- logs the verdict and builds a small static website of all reviews.
+
+Every review reads the log of past reviews first, so scoring stays consistent and calibrates over time.
+The rubric and the whole workflow are in [AGENTS.md](AGENTS.md). It works with any coding agent that can run
+shell commands and search the web.
+
+This repo holds only the tooling. Your reviews (`log.csv`, `reviews/`, `jobs/`, …) stay local and git-ignored.
+
+## 1. Install
+
+You need **Linux or macOS** (on Windows, use WSL), **Python 3.10+**, `bash`, `curl` and `git`.
+You don't need sudo, pip or ffmpeg: setup installs everything into `.venv/` inside the folder.
+
+```bash
+git clone https://github.com/mqc25/yt-fact-check.git
+cd yt-fact-check
+scripts/setup.sh
+.venv/bin/python -I scripts/doctor.py --online
+```
+
+`setup.sh` installs the pinned tools (yt-dlp, its deno JS runtime, a bundled ffmpeg, Markdown) and creates
+the empty local data files. `doctor.py` checks it all and tests that YouTube can be read.
+
+## 2. Set up your agent
+
+Whatever agent you use, it must be able to do the following:
+
+| Capability | Why | If missing |
+|---|---|---|
+| **Run shell commands, with network access** | the scripts fetch from YouTube; link checks use `curl` | won't work |
+| **Read and write files** in this folder | reports, job files, log | won't work |
+| **Web search and open web pages** | checking claims against sources | won't work reliably |
+| View images | inspecting video frames | visuals marked "not inspected" |
+| Start sub-agents | several videos in parallel | reviews one video at a time |
+| Control a browser | fallback when a YouTube change breaks yt-dlp | lower-confidence reviews until yt-dlp is updated |
+
+The instructions live in **`AGENTS.md`**. `CLAUDE.md` and `GEMINI.md` just import it.
+
+| Agent | Reads | What to set up |
+|---|---|---|
+| **Claude Code** | `CLAUDE.md` → `AGENTS.md` | Nothing extra: web search, web fetch, image viewing and sub-agents are built in. The worker sub-agent is `.claude/agents/fact-checker.md`. Optional: the Claude in Chrome extension for the browser fallback. |
+| **OpenAI Codex CLI** | `AGENTS.md` | Its default sandbox blocks network access and uses cached web search. Enable both in `~/.codex/config.toml`: `web_search = "live"` and `[sandbox_workspace_write]` `network_access = true`. Or once per run: `codex --search -c sandbox_workspace_write.network_access=true` ([config reference](https://developers.openai.com/codex/config-reference)). |
+| **Gemini CLI** | `GEMINI.md` → `AGENTS.md` | Web search and fetch are built in. Runs in single-agent mode (one video at a time). |
+| **Others** (Cursor, GitHub Copilot agent mode, Windsurf, Aider, …) | `AGENTS.md` (or point the agent at it) | Turn on terminal commands and web search or browsing. Approve or allow-list `scripts/*` and `.venv/bin/python`. |
+
+Check your agent's own docs for the current setting names; they change between versions.
+
+## 3. Use it
+
+Start your agent in this folder and paste one or more YouTube links. For each video it writes:
+
+- `reviews/<date>_<videoId>.md`: the full report, with claims, sources and scores;
+- `jobs/<videoId>.md`: the worker's hand-off, plus the supervisor's check;
+- a row in `log.csv`, and updates to `channels.md` and `CALIBRATION.md`.
+
+To see the reviews as a website, run `.venv/bin/python -I scripts/build_site.py` and open
+`site/index.html` in a browser. It needs no server. To serve it at an address, set `SITE_URL` so the
+scripts print links that work.
+
+## Scripts
+
+All are run with `.venv/bin/python -I` (or directly, for the `.sh` files). The agent runs these itself; you rarely need to.
+
+| Script | Does |
+|---|---|
+| `scripts/setup.sh` | Create or update `.venv` and the local data files. Re-run after changing `requirements.txt`. |
+| `scripts/doctor.py [--online]` | Check the setup; list the agent capabilities needed. |
+| `scripts/fetch.sh <url>` | Metadata + transcript → `cache/<id>/`. |
+| `scripts/channel.py <id>` | Channel About text, recent uploads, upload cadence → `cache/<id>/channel.md`. |
+| `scripts/frames.py <id> [--n 7 \| --at 1:05,6:10]` | Still frames → `cache/<id>/frames/`. |
+| `scripts/check_review.py <id> [--links]` | Mechanical checks on a report: structure, arithmetic, verdict rules, dead links. |
+| `scripts/apply_job.py <id>` | Merge a checked review into `log.csv` and rebuild the site. |
+| `scripts/build_site.py` | Rebuild `site/`. |
+
+## Troubleshooting
+
+- **The fetch fails or returns no transcript.** YouTube changes often break yt-dlp. Bump the
+  `yt-dlp` pin in `requirements.txt` to the [latest release](https://pypi.org/project/yt-dlp/),
+  re-run `scripts/setup.sh`, then `scripts/doctor.py --online`.
+- **The agent says it can't search or reach the network.** Check its sandbox and network settings (step 2).
+- **No transcript exists** (captions turned off): the review falls back to metadata and outside sources, at `low` confidence.
