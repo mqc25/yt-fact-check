@@ -88,6 +88,8 @@ def fmt(x):
 RUBRIC = "v3"  # current rubric version (AGENTS.md); bump together
 
 SOFT_404 = re.compile(r"not found|\b404\b|page you requested|page does not exist|no longer available", re.I)
+# A redirect to another host matching this is a bot wall (federalregister.gov -> unblock.federalregister.gov), not a dead page.
+BOT_GATE = re.compile(r"unblock|captcha|challenge|are-you-human|bot-?check|validate\.perfdrive", re.I)
 
 
 def fetch_link(u):
@@ -125,9 +127,12 @@ def check_links(urls):
             code, final, soft = fetch_link(u)  # one retry
         if isinstance(code, int) and 200 <= code < 400:
             # Soft 404: HTTP 200 with a "not found" page, or a redirect to the site's homepage.
-            orig_path = urllib.parse.urlparse(u).path.strip("/")
-            final_path = urllib.parse.urlparse(final).path.strip("/")
-            if soft:
+            orig, dest = urllib.parse.urlparse(u), urllib.parse.urlparse(final)
+            orig_path, final_path = orig.path.strip("/"), dest.path.strip("/")
+            if dest.netloc != orig.netloc and BOT_GATE.search(dest.netloc + "/" + final_path):
+                # e.g. federalregister.gov -> unblock.federalregister.gov: a bot wall, not a dead page
+                warn(f"link redirects scripts to a bot gate (confirm it opens in a browser): {u} -> {final}")
+            elif soft:
                 err(f"link soft 404 ({soft}): {u}")
             elif orig_path and not final_path:
                 err(f"link redirects to the site homepage (dead page?): {u} -> {final}")

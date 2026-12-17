@@ -168,6 +168,9 @@ at the same time, and the supervisor serialises all shared-file changes.
    page that covers many claims (an encyclopedia entry or review paper) over a search per claim.
    Check all links once, at the end, with a single `curl` loop. A 403 from publishers that block bots
    (Wiley/doi.org, APS, some university sites) is fine if the page opens in a browser.
+   When a site blocks scripts entirely, read and cite a copy that loads: IEA reports as the
+   `iea.blob.core.windows.net` PDFs, Federal Register documents on govinfo.gov, DOJ releases through
+   wire-service copies (Reuters/AP). `CALIBRATION.md` §7 keeps the current list.
 5. **Score** using the rubric below (calculate `accuracy` and the verdict with the formulas; show the arithmetic in the report), then write `reviews/<date>_<id>.md` from the template.
 6. **Write the job hand-off** `jobs/<id>.md` from `templates/job.md`:
    - the `log.csv` row as one CSV line that matches the `log.csv` header exactly (26 fields, revision 0,
