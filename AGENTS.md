@@ -32,7 +32,8 @@ consistent and gets better over time.
 | `requirements.txt` + `scripts/setup.sh` | Pinned Python dependencies (yt-dlp, deno, Markdown, a bundled ffmpeg) and the script that installs them into `.venv/`. |
 | `cache/` | Raw downloads. Can be deleted and fetched again. |
 | `scripts/build_site.py` + `scripts/site_assets/` | Generates the website into `site/`. |
-| `site/` | **Generated**. Never edit by hand. Open `site/index.html` directly, or serve the folder with any static web server. |
+| `scripts/serve.py` | Optional local web server for `site/` (`--lan` for other devices). It's for the user to run: it blocks until stopped, so an agent should only start it in the background when asked. |
+| `site/` | **Generated**. Never edit by hand. Open `site/index.html` directly, or serve it with `scripts/serve.py` or any static web server. |
 
 ## Setup
 

@@ -15,14 +15,29 @@ import os
 import re
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def running_server() -> str:
+    """The address scripts/serve.py wrote to .site_url, if that server still answers."""
+    f = ROOT / ".site_url"
+    if not f.exists():
+        return ""
+    url = f.read_text(encoding="utf-8").strip().rstrip("/")
+    try:
+        urllib.request.urlopen(f"{url}/index.html", timeout=2).close()
+        return url
+    except (OSError, ValueError):
+        return ""  # stale file: the server was killed without cleaning up
+
+
 def page_link(vid: str) -> str:
-    """The review page's address: SITE_URL if set, else a local web-server config (lws.caddy), else the file."""
-    base = os.environ.get("SITE_URL", "").rstrip("/")
+    """The review page's address, first match wins: SITE_URL, a running scripts/serve.py,
+    a local web-server config (lws.caddy), else the file itself."""
+    base = os.environ.get("SITE_URL", "").rstrip("/") or running_server()
     caddy = ROOT / "lws.caddy"
     if not base and caddy.exists():
         m = re.search(r"https?://[A-Za-z0-9.-]+", caddy.read_text(encoding="utf-8"))

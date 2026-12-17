@@ -25,3 +25,6 @@ lws.caddy
 /CALIBRATION.md
 /reviews/
 /jobs/
+
+# Address of a running scripts/serve.py (written while it runs)
+/.site_url

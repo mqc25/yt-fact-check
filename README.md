@@ -60,9 +60,21 @@ Start your agent in this folder and paste one or more YouTube links. For each vi
 - `jobs/<videoId>.md`: the worker's hand-off, plus the supervisor's check;
 - a row in `log.csv`, and updates to `channels.md` and `CALIBRATION.md`.
 
-To see the reviews as a website, run `.venv/bin/python -I scripts/build_site.py` and open
-`site/index.html` in a browser. It needs no server. To serve it at an address, set `SITE_URL` so the
-scripts print links that work.
+### Viewing the reviews
+
+The reviews are also built into a small website in `site/`. Pick one of these ways to open it:
+
+| Option | Command | Open |
+|---|---|---|
+| **As a file** (no server) | `.venv/bin/python -I scripts/build_site.py` | `site/index.html` in any browser |
+| **Local web server**, this computer only | `.venv/bin/python -I scripts/serve.py` | http://127.0.0.1:8000/ |
+| **Local web server, whole network** (phones, other computers) | `.venv/bin/python -I scripts/serve.py --lan` | the `http://<your-ip>:8000/` address it prints |
+| **Your own web server** | serve the `site/` folder with it, and set `SITE_URL=<its address>` | your address |
+
+`serve.py` rebuilds the site, then serves it using only Python's standard library; stop it with Ctrl+C.
+It uses the next free port if 8000 is taken (`--port` picks another). While it runs, the review links that
+the agent prints point to it. `--lan` makes the reviews readable by anyone on your network; if other
+devices can't connect, allow the port in your firewall.
 
 ## Scripts
 
@@ -78,6 +90,7 @@ All are run with `.venv/bin/python -I` (or directly, for the `.sh` files). The a
 | `scripts/check_review.py <id> [--links]` | Mechanical checks on a report: structure, arithmetic, verdict rules, dead links. |
 | `scripts/apply_job.py <id>` | Merge a checked review into `log.csv` and rebuild the site. |
 | `scripts/build_site.py` | Rebuild `site/`. |
+| `scripts/serve.py [--lan] [--port N]` | Rebuild and serve `site/` over HTTP. |
 
 ## Troubleshooting
 
