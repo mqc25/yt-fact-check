@@ -36,6 +36,8 @@ Contents: 1. Signals by dimension · 2. Precedents · 3. Reference values · 4. 
 
 ### Accuracy · sourcing: what counts as checkable
 - `[seed]` On-screen citations that are too small or too brief to read count only if the paper can be identified from them.
+- A source list for level 5 can be linked (description, pinned comment) **or** on screen: full citations (authors, title, venue or
+  DOI) on the slides for the main claims count. A name or outlet alone is not a citation.
 - `[seed]` A source list that is padded (unrelated links, or only the channel's own videos) doesn't count as a source list.
 
 ### Authenticity: deception signals and how to check
