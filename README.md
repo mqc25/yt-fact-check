@@ -87,7 +87,7 @@ All are run with `.venv/bin/python -I` (or directly, for the `.sh` files). The a
 | `scripts/fetch.sh <url>` | Metadata + transcript → `cache/<id>/`. |
 | `scripts/channel.py <id>` | Channel About text, recent uploads, upload cadence → `cache/<id>/channel.md`. |
 | `scripts/frames.py <id> [--n 7 \| --at 1:05,6:10]` | Still frames → `cache/<id>/frames/`. |
-| `scripts/fetch_source.py <id> <url> [--find REGEX]` | One source as text → `cache/<id>/src/`. Falls back to a Doc export, govinfo, Europe PMC/PMC or the Wayback Machine when a site blocks scripts, and prints the URL to cite. |
+| `scripts/fetch_source.py <id> <url> [--find REGEX]` | One source as text → `cache/<id>/src/`. Falls back to a Doc export, govinfo, Europe PMC/PMC or the Wayback Machine when a site blocks scripts, and prints the URL to cite. `--links` lists the page's outbound links. |
 | `scripts/check_review.py <id> [--links]` | Mechanical checks on a report: structure, arithmetic, verdict rules, dead links. |
 | `scripts/apply_job.py <id>` | Merge a checked review into `log.csv` and rebuild the site. |
 | `scripts/build_site.py` | Rebuild `site/`. |

@@ -12,6 +12,7 @@ import csv
 import io
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -94,6 +95,8 @@ RUBRIC = "v4"  # current rubric version (AGENTS.md); bump together
 
 SOFT_404 = re.compile(r"not found|\b404\b|page you requested|page does not exist|no longer available", re.I)
 # A redirect to another host matching this is a bot wall (federalregister.gov -> unblock.federalregister.gov), not a dead page.
+# Snapshot hosts: a connection failure there is the archive being down, not the snapshot going dead.
+ARCHIVE_HOSTS = {"web.archive.org", "archive.org", "archive.ph", "archive.today"}
 BOT_GATE = re.compile(r"unblock|captcha|challenge|are-you-human|bot-?check|validate\.perfdrive", re.I)
 
 
@@ -128,7 +131,9 @@ def fetch_link(u):
 def check_links(urls):
     for u in urls:
         code, final, soft = fetch_link(u)
-        if code == "TimeoutError":
+        if code in ("TimeoutError", "URLError"):
+            if code == "URLError":
+                time.sleep(5)  # connection refused or reset: often a short rate limit (web.archive.org)
             code, final, soft = fetch_link(u)  # one retry
         if isinstance(code, int) and 200 <= code < 400:
             # Soft 404: HTTP 200 with a "not found" page, or a redirect to the site's homepage.
@@ -146,6 +151,9 @@ def check_links(urls):
             warn(f"link {code} (bot-blocked? confirm it opens in a browser): {u}")
         elif code == "TimeoutError":
             warn(f"link {code} twice (slow or bot-blocking site? confirm it opens in a browser): {u}")
+        elif code == "URLError" and urllib.parse.urlparse(u).netloc in ARCHIVE_HOSTS:
+            # A snapshot can't go dead; failing to connect twice means the archive is down or rate-limiting.
+            warn(f"link {code} twice: the archive is unreachable just now (re-check later): {u}")
         else:
             err(f"link {code}: {u}")
 

@@ -24,10 +24,10 @@ consistent and gets better over time.
 | `issues.md` | Ledger of every issue workers report, with the supervisor's ruling and fix. |
 | `.claude/agents/fact-checker.md` | Claude Code's sub-agent wrapper for the worker. It points back to this file. |
 | `scripts/doctor.py` | Checks the setup (Python, `.venv` tools, data files; `--online` tests YouTube access) and lists what the agent must be able to do. |
-| `scripts/fetch.sh` | Metadata, description and transcript into `cache/<videoId>/` (`meta.md`, `transcript.txt`, `<id>.info.json`). |
+| `scripts/fetch.sh` | Metadata, description and transcript into `cache/<videoId>/` (`meta.md`, `transcript.txt`, `<id>.info.json`). Metadata first, then manual English captions, then one auto track; each step retried once. |
 | `scripts/channel.py` | Channel About text, subscriber count, recent uploads and upload cadence into `cache/<id>/channel.md`. |
 | `scripts/frames.py` | Still frames (no captions, no player controls) into `cache/<id>/frames/<mm-ss>.jpg`. |
-| `scripts/fetch_source.py` | One source page as text into `cache/<id>/src/`, with fair fallbacks when a site blocks scripts; prints the URL to cite. `--find` shows matches in context. |
+| `scripts/fetch_source.py` | One source page as text into `cache/<id>/src/`, with fair fallbacks when a site blocks scripts; prints the URL to cite. `--find` shows matches in context; `--links` lists the page's outbound links (a citations page's footnote URLs). |
 | `scripts/check_review.py` | Mechanical checks on one review: structure, links, tallies, score arithmetic, verdict rules. |
 | `scripts/apply_job.py` | Supervisor only: re-checks a job, appends its log row, marks it applied, rebuilds the site. |
 | `requirements.txt` + `scripts/setup.sh` | Pinned Python dependencies (yt-dlp, deno, Markdown, a bundled ffmpeg) and the script that installs them into `.venv/`. |
@@ -145,7 +145,8 @@ at the same time, and the supervisor serialises all shared-file changes.
      `meta.md` with title, channel, date, length, description), before extracting claims. A context reset
      must never force a second fetch.
    - If the description links a source list (often a Google Doc), save it with
-     `scripts/fetch_source.py <id> <doc url> --name source_list` (it uses the Doc's text export). Quotes in it help
+     `scripts/fetch_source.py <id> <doc url> --name source_list --links` (a Google Doc is read through its text
+     export; for a footnoted script or citations page, `--links` lists each footnote's URL). Quotes in it help
      find a passage, but they are the channel's own: confirm against the source itself where it can be opened, and
      say so when it can't.
    - Plain web fetch of the watch page returns only the page frame. oEmbed
@@ -278,11 +279,13 @@ Cap: if `acc_core` ≤ 2, then `accuracy` = `acc_core`. Good sourcing can't resc
 
 ### Authenticity: is the video what it says it is? (start at 5, subtract, minimum 1)
 - −1: the title or thumbnail promises something the video doesn't deliver, or misrepresents it
-- −1: sponsorship or affiliate links not disclosed
+- −1: sponsorship or affiliate links not disclosed. A disclosed sponsorship counts as disclosed even if the host's own stake
+  in the sponsor (e.g. a creator-owned platform) isn't mentioned: note the stake in the report, don't deduct.
 - −1: footage from identifiable **other creators** (news outlets and broadcasters, other YouTubers, documentaries,
   films, agencies' news clips) not credited, or any third-party footage presented as the channel's own.
   *Generic licensed stock footage (agency B-roll) needs no credit* (v3). If you can't tell whether a clip is stock or
   someone's news or footage, look for a watermark or logo, or reverse-search a frame. With no evidence it's another creator's, don't deduct.
+  A clip showing its broadcaster's own logo or lower third, or a channel-added label naming the outlet, counts as credited.
 - −2: AI-generated or synthetic voice, faces or footage shown as real without disclosure
 - −2: misleading edits (out-of-context clips, spliced quotes)
 - = 1 regardless: impersonation, fabricated footage, or a staged event presented as real

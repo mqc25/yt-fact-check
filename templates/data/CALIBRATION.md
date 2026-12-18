@@ -108,6 +108,9 @@ Use this to score novelty and to spot repeated myths. One block per topic, added
   cutoffs moved to where rounding used to flip (Mixed below 3.25; Mostly reliable below 3.75), so verdicts are unchanged.
 
 ---
+- **v4 clarification (no version change):** a disclosed sponsorship counts as disclosed even when the host's stake in the
+  sponsor isn't mentioned; note the stake, don't deduct. A clip's own broadcaster logo or lower third, or a channel-added
+  label naming the outlet, counts as a credit for third-party footage.
 
 ## 6. Verdict-rule disagreements
 

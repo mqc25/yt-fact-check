@@ -2,7 +2,7 @@
 """Fetch a source page as text, falling back to fair copies when the site blocks scripts.
 
 Usage:
-  .venv/bin/python -I scripts/fetch_source.py <videoId> <url> [--name NAME] [--find REGEX ...] [--refresh]
+  .venv/bin/python -I scripts/fetch_source.py <videoId> <url> [--name NAME] [--find REGEX ...] [--links] [--refresh]
 
 Routes, in order (it stops at the first one that returns real text):
   1. a direct fetch (a page counts as blocked on HTTP 401/403/429/503, a bot-wall page, or a redirect to one);
@@ -11,13 +11,18 @@ Routes, in order (it stops at the first one that returns real text):
      PMC / PubMed / Europe PMC / a DOI -> the Europe PMC REST API (full text if open access, else the abstract);
   3. the Wayback Machine's closest snapshot (archive.org availability API).
 It never tries to defeat a bot wall: no CAPTCHA solving, proxies or faked browser fingerprints.
+Like a browser, it keeps session cookies for the run: a document link that bounces to its landing page
+(e.g. dLib) is asked for once more with that page's cookie. Non-ASCII URLs are percent-encoded.
 If every route fails, open the page in a browser (see AGENTS.md, Browser fallback).
 
 Writes cache/<videoId>/src/<name>.txt with a header that says which copy was read and which URL to cite
 (PDFs are also kept as .pdf). A cached file is reused unless --refresh is given, so --find can be re-run
 without fetching again. --find prints each match with context, using Python re (case-insensitive).
+For HTML pages the outbound links (in page order, with their text) go to <name>.links.txt: a footnoted
+script or citations page keeps its source URLs there. --links prints that file.
 """
 import gzip
+import http.cookiejar
 import html
 import json
 import re
@@ -42,17 +47,54 @@ BOT_HOST = re.compile(r"unblock|captcha|challenge|are-you-human|validate\.perfdr
 
 
 PDF_LINKS: list = []  # PDF links on the last HTML page decoded (shown when the page is short)
+PAGE_LINKS: list = []  # (text, url) outbound links on the last HTML page decoded, in page order
+
+
+def page_links(page: str, base: str) -> list:
+    page = re.sub(r"(?is)<(script|style|noscript|svg|nav|footer|header)\b.*?</\1>", " ", page)
+    wayback_ = re.compile(r"^https?://web\.archive\.org/web/\d+(?:[a-z]{2}_)?/")
+    base = wayback_.sub("", base)  # resolve relative links against the archived page's own address
+    seen, out = set(), []
+    for href, inner in re.findall(r'(?is)<a\b[^>]*?href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', page):
+        url = wayback_.sub("", urllib.parse.urljoin(base, html.unescape(href.strip())))
+        url = re.sub(r"([?&])(?:ref|utm_\w+)=[^&#]*&?", r"\1", url).rstrip("?&")  # drop tracking tags
+        if not url.startswith("http") or url.split("#")[0] == base.split("#")[0] or url in seen:
+            continue
+        seen.add(url)
+        out.append((re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", inner))).strip()[:120], url))
+    return out
 
 
 class Blocked(Exception):
     pass
 
 
-def http_get(url: str, accept: str = "*/*"):
+# Session cookies are kept for the run, as a browser does: some document servers (e.g. dLib) send a PDF link
+# to its landing page until that page has set a session cookie.
+OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+DOC_URL = re.compile(r"\.pdf(?:$|[?#])|/pdf/?(?:$|[?#])|/stream/|/download\b|/bitstream/", re.I)
+
+
+def iri_to_uri(url: str) -> str:
+    """Percent-encode non-ASCII characters (urllib refuses them); keep existing %-escapes and the host."""
+    p = urllib.parse.urlsplit(url)
+    host = p.hostname.encode("idna").decode() if p.hostname and not p.hostname.isascii() else p.netloc
+    if p.hostname and not p.hostname.isascii() and p.port:
+        host += f":{p.port}"
+    safe = "/:@!$&'()*+,;=%~-._"
+    return urllib.parse.urlunsplit((p.scheme, host, urllib.parse.quote(p.path, safe=safe),
+                                    urllib.parse.quote(p.query, safe=safe + "?"), urllib.parse.quote(p.fragment, safe=safe)))
+
+
+def http_get(url: str, accept: str = "*/*", referer: str = ""):
     """Return (final_url, content_type, bytes). Raises Blocked or OSError."""
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept, "Accept-Encoding": "gzip"})
+    url = iri_to_uri(url)
+    headers = {"User-Agent": UA, "Accept": accept, "Accept-Encoding": "gzip"}
+    if referer:
+        headers["Referer"] = referer
+    req = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        with OPENER.open(req, timeout=TIMEOUT) as r:
             raw = r.read(MAX_BYTES)
             if r.headers.get("Content-Encoding") == "gzip":
                 raw = gzip.decompress(raw)
@@ -96,6 +138,7 @@ def pdf_to_text(raw: bytes, pdf_path: Path) -> str:
 
 def decode(final: str, ctype: str, raw: bytes, pdf_path: Path) -> str:
     PDF_LINKS.clear()
+    PAGE_LINKS.clear()
     if "pdf" in ctype or raw[:5] == b"%PDF-":
         return pdf_to_text(raw, pdf_path)
     body = raw.decode("utf-8", "replace")
@@ -108,8 +151,9 @@ def decode(final: str, ctype: str, raw: bytes, pdf_path: Path) -> str:
         if len(text) < MIN_TEXT:  # a bot-wall script inside a real article (archived copies keep it) is fine
             why = "bot-wall page" if BOT_WALL.search(body[:200000]) else "a script-only shell?"
             raise Blocked(f"only {len(text)} characters of text ({why})")
-        PDF_LINKS[:] = sorted({urllib.parse.urljoin(final, h) for h in
-                               re.findall(r'href="([^"]+\.pdf(?:\?[^"]*)?)"', body, re.I)})[:8]
+        PDF_LINKS[:] = sorted({urllib.parse.urljoin(final, html.unescape(h)) for h in re.findall(r'href="([^"]+)"', body)
+                               if DOC_URL.search(h)})[:8]
+        PAGE_LINKS[:] = page_links(body, final)
         return text
     return body
 
@@ -207,9 +251,15 @@ def fetch(url: str, pdf_path: Path, log: list):
             log.append(f"{route}: failed ({e})")
     try:
         final, ctype, raw = http_get(url)
+        if DOC_URL.search(url) and "html" in ctype and final.rstrip("/") != iri_to_uri(url).rstrip("/"):
+            # A document link answered with a landing page: ask once more, now holding that page's session cookie.
+            log.append(f"direct: document link redirected to a page ({final}); retrying with its session cookie")
+            again = http_get(url, referer=final)
+            if "html" not in again[1]:
+                final, ctype, raw = again
         text = decode(final, ctype, raw, pdf_path)
         log.append(f"direct: OK ({len(text)} chars)")
-        return final, "direct", text
+        return (url if DOC_URL.search(url) and "html" not in ctype else final), "direct", text
     except Blocked as e:
         log.append(f"direct: blocked ({e})")
     except OSError as e:
@@ -257,7 +307,7 @@ def find(text: str, patterns: list, context: int = 160, limit: int = 5) -> None:
 
 
 def main() -> None:
-    args, finds, name, refresh = [], [], None, False
+    args, finds, name, refresh, show_links = [], [], None, False, False
     it = iter(sys.argv[1:])
     for a in it:
         if a == "--find":
@@ -266,6 +316,8 @@ def main() -> None:
             name = next(it, None)
         elif a == "--refresh":
             refresh = True
+        elif a == "--links":
+            show_links = True
         elif a.startswith("--"):
             sys.exit(__doc__)
         else:
@@ -279,6 +331,7 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     name = re.sub(r"[^\w.-]+", "-", name or slug(url))
     txt_path, pdf_path = out_dir / f"{name}.txt", out_dir / f"{name}.pdf"
+    links_path = out_dir / f"{name}.links.txt"
 
     if txt_path.exists() and not refresh:
         text = txt_path.read_text(encoding="utf-8")
@@ -286,6 +339,7 @@ def main() -> None:
         print(f"cached: {txt_path.relative_to(ROOT)} (use --refresh to fetch again)\n{header.rstrip()}")
     else:
         log = []
+        pdf_path.unlink(missing_ok=True)  # so a stale PDF can't hide a landing page
         got = fetch(url, pdf_path, log)
         for line in log:
             print("  " + line)
@@ -297,15 +351,26 @@ def main() -> None:
         cite, route, body = got
         text = f"# source: {url}\n# read via: {route}\n# cite: {cite}\n\n{body}\n"
         txt_path.write_text(text, encoding="utf-8")
+        links_path.unlink(missing_ok=True)
+        if PAGE_LINKS:
+            links_path.write_text("".join(f"{i}. {t or '(no text)'} | {u}\n" for i, (t, u) in enumerate(PAGE_LINKS, 1)),
+                                  encoding="utf-8")
         print(f"OK: {route}\n  saved: {txt_path.relative_to(ROOT)} ({len(body)} chars)\n  cite:  {cite}")
+        if PAGE_LINKS:
+            print(f"  links: {links_path.relative_to(ROOT)} ({len(PAGE_LINKS)} outbound; print them with --links)")
         if body.startswith("[") and "PDF" in body[:40]:
             print("  note: " + body.strip("[]").replace("\n", "\n        "))
-        if len(body) < 3000 and PDF_LINKS and (route == "direct" or route.startswith("Wayback")):
-            print("  note: short page that links to PDFs. If it is a landing page, fetch the PDF itself:")
+        landing = DOC_URL.search(url) and not pdf_path.exists()  # asked for a document, got a page
+        if PDF_LINKS and (landing or len(body) < 3000) and (route == "direct" or route.startswith("Wayback")):
+            print("  note: " + ("a document link returned this page instead of the document. " if landing else
+                                "short page that links to documents. ") + "If it is a landing page, fetch the document itself:")
             for link in PDF_LINKS:
-                print(f"    PDF on the page: {link}")
+                print(f"    document on the page: {link}")
         if route.startswith("Europe PMC abstract"):
             print("  note: abstract only. Confirm figures from the full text before citing them as in the paper.")
+    if show_links:
+        print(f"\n--links ({links_path.name}):")
+        print(links_path.read_text(encoding="utf-8").rstrip() if links_path.exists() else "  none saved (not an HTML page)")
     if finds:
         find(text, finds)
 
