@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Fetch a source page as text, falling back to fair copies when the site blocks scripts.
+
+Usage:
+  .venv/bin/python -I scripts/fetch_source.py <videoId> <url> [--name NAME] [--find REGEX ...] [--refresh]
+
+Routes, in order (it stops at the first one that returns real text):
+  1. a direct fetch (a page counts as blocked on HTTP 401/403/429/503, a bot-wall page, or a redirect to one);
+  2. a known script-friendly copy of the same document:
+     Google Docs -> /export?format=txt · federalregister.gov -> govinfo.gov ·
+     PMC / PubMed / Europe PMC / a DOI -> the Europe PMC REST API (full text if open access, else the abstract);
+  3. the Wayback Machine's closest snapshot (archive.org availability API).
+It never tries to defeat a bot wall: no CAPTCHA solving, proxies or faked browser fingerprints.
+If every route fails, open the page in a browser (see AGENTS.md, Browser fallback).
+
+Writes cache/<videoId>/src/<name>.txt with a header that says which copy was read and which URL to cite
+(PDFs are also kept as .pdf). A cached file is reused unless --refresh is given, so --find can be re-run
+without fetching again. --find prints each match with context, using Python re (case-insensitive).
+"""
+import gzip
+import html
+import json
+import re
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+UA = "Mozilla/5.0 (compatible; fact-check source fetcher)"
+TIMEOUT = 30
+MAX_BYTES = 30 * 1024 * 1024
+MIN_TEXT = 800  # an HTML page with less readable text than this is treated as a shell, not an article
+BOT_WALL = re.compile(
+    r"_Incapsula_Resource|Incapsula incident|cf-chl|challenge-platform|Just a moment\.\.\.|Attention Required! \| Cloudflare"
+    r"|g-recaptcha|recaptcha/api|Please enable JS and disable any ad blocker|Request unsuccessful\. Incapsula"
+    r"|Access Denied</title>|captcha-delivery|px-captcha|Pardon Our Interruption", re.I)
+BOT_HOST = re.compile(r"unblock|captcha|challenge|are-you-human|validate\.perfdrive", re.I)
+
+
+PDF_LINKS: list = []  # PDF links on the last HTML page decoded (shown when the page is short)
+
+
+class Blocked(Exception):
+    pass
+
+
+def http_get(url: str, accept: str = "*/*"):
+    """Return (final_url, content_type, bytes). Raises Blocked or OSError."""
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept, "Accept-Encoding": "gzip"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            raw = r.read(MAX_BYTES)
+            if r.headers.get("Content-Encoding") == "gzip":
+                raw = gzip.decompress(raw)
+            final, ctype = r.geturl(), r.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 429, 503):
+            raise Blocked(f"HTTP {e.code}") from None
+        raise OSError(f"HTTP {e.code}") from None
+    except urllib.error.URLError as e:
+        raise OSError(str(e.reason)) from None
+    if urllib.parse.urlparse(final).netloc != urllib.parse.urlparse(url).netloc and BOT_HOST.search(final):
+        raise Blocked(f"redirected to a bot gate: {final}")
+    return final, ctype, raw
+
+
+def html_to_text(page: str) -> str:
+    page = re.sub(r"(?is)<(script|style|noscript|svg|nav|footer|header)\b.*?</\1>", " ", page)
+    page = re.sub(r"(?i)<br\s*/?>|</(p|div|li|tr|h[1-6]|blockquote|section|article)>", "\n", page)
+    text = html.unescape(re.sub(r"<[^>]+>", " ", page))
+    text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    return re.sub(r"\n\s*\n+", "\n\n", text).strip()
+
+
+def xml_to_text(xml: str) -> str:
+    xml = re.sub(r"(?i)</(p|title|sec|abstract|caption|td|tr|label)>", "\n", xml)
+    text = html.unescape(re.sub(r"<[^>]+>", " ", xml))
+    return re.sub(r"\n\s*\n+", "\n\n", re.sub(r"[ \t]+", " ", text)).strip()
+
+
+def pdf_to_text(raw: bytes, pdf_path: Path) -> str:
+    pdf_path.write_bytes(raw)
+    if not shutil.which("pdftotext"):
+        return "[PDF saved; pdftotext (poppler-utils) is not installed, so no text was extracted]"
+    out = subprocess.run(["pdftotext", "-layout", str(pdf_path), "-"], capture_output=True, text=True, timeout=120)
+    text = out.stdout.strip()
+    if len(re.findall(r"[^\W\d_]", text)) < 500:  # letters, not page breaks or stray numbers
+        return ("[Scanned PDF with no text layer. Render the pages you need and view the images:\n"
+                f" pdftoppm -r 110 -gray -f N -l M -png '{pdf_path}' '{pdf_path.with_suffix('')}-p']")
+    return text
+
+
+def decode(final: str, ctype: str, raw: bytes, pdf_path: Path) -> str:
+    PDF_LINKS.clear()
+    if "pdf" in ctype or raw[:5] == b"%PDF-":
+        return pdf_to_text(raw, pdf_path)
+    body = raw.decode("utf-8", "replace")
+    if "json" in ctype:
+        return body
+    if "xml" in ctype and "html" not in ctype:
+        return xml_to_text(body)
+    if "html" in ctype or body.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
+        text = html_to_text(body)
+        if len(text) < MIN_TEXT:  # a bot-wall script inside a real article (archived copies keep it) is fine
+            why = "bot-wall page" if BOT_WALL.search(body[:200000]) else "a script-only shell?"
+            raise Blocked(f"only {len(text)} characters of text ({why})")
+        PDF_LINKS[:] = sorted({urllib.parse.urljoin(final, h) for h in
+                               re.findall(r'href="([^"]+\.pdf(?:\?[^"]*)?)"', body, re.I)})[:8]
+        return text
+    return body
+
+
+# ---------- route 2: script-friendly copies of the same document ----------
+
+def google_doc(url: str):
+    m = re.search(r"docs\.google\.com/document/(?:u/\d+/)?d/(?!e/)([\w-]{20,})", url)
+    if m:
+        return [(f"https://docs.google.com/document/d/{m.group(1)}/export?format=txt", None, "Google Doc text export")]
+    return []
+
+
+def federal_register(url: str):
+    m = re.search(r"federalregister\.gov/(?:documents|d)/(\d{4})/(\d{2})/(\d{2})/([\w-]+)", url)
+    if m:
+        y, mo, d, doc = m.groups()
+        g = f"https://www.govinfo.gov/content/pkg/FR-{y}-{mo}-{d}/html/{doc}.htm"
+        return [(g, g, "govinfo.gov copy of the Federal Register document")]
+    return []
+
+
+EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
+
+
+def europe_pmc(url: str):
+    """Map PMC / PubMed / Europe PMC / DOI URLs to a Europe PMC search query."""
+    if m := re.search(r"(PMC\d{4,})", url, re.I):
+        return f"PMCID:{m.group(1).upper()}"
+    if m := re.search(r"(?:pubmed\.ncbi\.nlm\.nih\.gov/|europepmc\.org/(?:article|abstract)/MED/)(\d{5,})", url):
+        return f"EXT_ID:{m.group(1)} AND SRC:MED"
+    if m := re.search(r"(10\.\d{4,9}/[^\s?#]+)", urllib.parse.unquote(url)):
+        doi = re.sub(r"(/(full|abstract|pdf|epdf))+$", "", m.group(1)).rstrip(".")
+        return f'DOI:"{doi}"'
+    return None
+
+
+def try_europe_pmc(query: str, pdf_path: Path):
+    q = urllib.parse.urlencode({"query": query, "resultType": "core", "format": "json", "pageSize": 1})
+    _, _, raw = http_get(f"{EPMC}/search?{q}", "application/json")
+    hits = json.loads(raw).get("resultList", {}).get("result", [])
+    if not hits:
+        return None
+    h = hits[0]
+    cite = (f"https://europepmc.org/article/PMC/{h['pmcid']}" if h.get("pmcid")
+            else f"https://europepmc.org/article/{h.get('source', 'MED')}/{h.get('id')}")
+    head = f"{html_to_text(h.get('title', ''))}\n{h.get('authorString', '')}\n{h.get('journalInfo', {}).get('journal', {}).get('title', '')} {h.get('pubYear', '')}\n"
+    if h.get("pmcid"):  # full text: Europe PMC's XML, else the PMC article page (author manuscripts are there too)
+        pmc_page = f"https://pmc.ncbi.nlm.nih.gov/articles/{h['pmcid']}/"
+        for src, cite_as, route in ((f"{EPMC}/{h['pmcid']}/fullTextXML", cite, "Europe PMC full text"),
+                                    (pmc_page, pmc_page, "PMC full text")):
+            try:
+                final, ctype, raw = http_get(src)
+                text = decode(final, ctype, raw, pdf_path)
+                if len(text) > 3 * MIN_TEXT:
+                    return cite_as, route, head + "\n" + text
+            except (Blocked, OSError):
+                pass
+    abstract = html_to_text(h.get("abstractText", "") or "")
+    if not abstract:
+        return None
+    return cite, "Europe PMC abstract only (no open full text)", head + "\nABSTRACT\n" + abstract
+
+
+# ---------- route 3: Wayback Machine ----------
+
+def wayback(url: str):
+    q = urllib.parse.urlencode({"url": url})
+    _, _, raw = http_get(f"https://archive.org/wayback/available?{q}", "application/json")
+    snap = json.loads(raw).get("archived_snapshots", {}).get("closest") or {}
+    if not snap.get("available") or not str(snap.get("status", "200")).startswith("2"):
+        return None
+    cite = snap["url"].replace("http://web.archive.org", "https://web.archive.org")
+    raw_url = re.sub(r"(/web/\d{14})/", r"\1id_/", cite, count=1)  # id_ = the archived page without the toolbar
+    return cite, raw_url, f"Wayback Machine snapshot of {snap.get('timestamp', '?')[:8]}"
+
+
+# ---------- driver ----------
+
+def slug(url: str) -> str:
+    p = urllib.parse.urlparse(url)
+    s = re.sub(r"[^A-Za-z0-9]+", "-", (p.netloc.replace("www.", "") + p.path).strip("/"))
+    return s.strip("-")[:70] or "source"
+
+
+def fetch(url: str, pdf_path: Path, log: list):
+    """Return (cite_url, route, text) or None. `log` collects one line per attempt."""
+    for fetch_url, _, route in google_doc(url):  # a Doc's edit page is an app shell: export first
+        try:
+            final, ctype, raw = http_get(fetch_url)
+            text = decode(final, ctype, raw, pdf_path)
+            log.append(f"{route}: OK ({len(text)} chars)")
+            return url, route, text
+        except (Blocked, OSError) as e:
+            log.append(f"{route}: failed ({e})")
+    try:
+        final, ctype, raw = http_get(url)
+        text = decode(final, ctype, raw, pdf_path)
+        log.append(f"direct: OK ({len(text)} chars)")
+        return final, "direct", text
+    except Blocked as e:
+        log.append(f"direct: blocked ({e})")
+    except OSError as e:
+        log.append(f"direct: failed ({e})")
+
+    for fetch_url, cite, route in federal_register(url):
+        try:
+            final, ctype, raw = http_get(fetch_url)
+            text = decode(final, ctype, raw, pdf_path)
+            log.append(f"{route}: OK ({len(text)} chars)")
+            return cite or url, route, text
+        except (Blocked, OSError) as e:
+            log.append(f"{route}: failed ({e})")
+
+    if query := europe_pmc(url):
+        try:
+            if got := try_europe_pmc(query, pdf_path):
+                log.append(f"{got[1]}: OK ({len(got[2])} chars)")
+                return got
+            log.append(f"Europe PMC ({query}): no record")
+        except (Blocked, OSError, ValueError) as e:
+            log.append(f"Europe PMC ({query}): failed ({e})")
+
+    try:
+        snap = wayback(url)
+        if snap:
+            cite, raw_url, route = snap
+            final, ctype, raw = http_get(raw_url)
+            text = decode(final, ctype, raw, pdf_path)
+            log.append(f"{route}: OK ({len(text)} chars)")
+            return cite, route, text
+        log.append("Wayback Machine: no snapshot")
+    except (Blocked, OSError, ValueError) as e:
+        log.append(f"Wayback Machine: failed ({e})")
+    return None
+
+
+def find(text: str, patterns: list, context: int = 160, limit: int = 5) -> None:
+    flat = re.sub(r"\s+", " ", text)
+    for pat in patterns:
+        hits = list(re.finditer(pat, flat, re.I))
+        print(f"\n--find {pat!r}: {len(hits)} match(es)" + (f", showing {limit}" if len(hits) > limit else ""))
+        for m in hits[:limit]:
+            print(f"  …{flat[max(0, m.start() - context):m.end() + context]}…")
+
+
+def main() -> None:
+    args, finds, name, refresh = [], [], None, False
+    it = iter(sys.argv[1:])
+    for a in it:
+        if a == "--find":
+            finds.append(next(it, ""))
+        elif a == "--name":
+            name = next(it, None)
+        elif a == "--refresh":
+            refresh = True
+        elif a.startswith("--"):
+            sys.exit(__doc__)
+        else:
+            args.append(a)
+    if len(args) != 2:
+        sys.exit(__doc__)
+    vid, url = args
+    if not re.fullmatch(r"[\w-]{6,20}", vid):
+        sys.exit(f"not a video id: {vid!r}")
+    out_dir = ROOT / "cache" / vid / "src"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    name = re.sub(r"[^\w.-]+", "-", name or slug(url))
+    txt_path, pdf_path = out_dir / f"{name}.txt", out_dir / f"{name}.pdf"
+
+    if txt_path.exists() and not refresh:
+        text = txt_path.read_text(encoding="utf-8")
+        header = "".join(l for l in text.splitlines(True)[:4] if l.startswith("# "))
+        print(f"cached: {txt_path.relative_to(ROOT)} (use --refresh to fetch again)\n{header.rstrip()}")
+    else:
+        log = []
+        got = fetch(url, pdf_path, log)
+        for line in log:
+            print("  " + line)
+        if not got:
+            print(f"FAILED: no route returned text for {url}\n"
+                  "Next: open it in a browser (AGENTS.md, Browser fallback), or find another source. "
+                  "If you cite it anyway, say in the report that the page couldn't be read by script.")
+            sys.exit(1)
+        cite, route, body = got
+        text = f"# source: {url}\n# read via: {route}\n# cite: {cite}\n\n{body}\n"
+        txt_path.write_text(text, encoding="utf-8")
+        print(f"OK: {route}\n  saved: {txt_path.relative_to(ROOT)} ({len(body)} chars)\n  cite:  {cite}")
+        if body.startswith("[") and "PDF" in body[:40]:
+            print("  note: " + body.strip("[]").replace("\n", "\n        "))
+        if len(body) < 3000 and PDF_LINKS and (route == "direct" or route.startswith("Wayback")):
+            print("  note: short page that links to PDFs. If it is a landing page, fetch the PDF itself:")
+            for link in PDF_LINKS:
+                print(f"    PDF on the page: {link}")
+        if route.startswith("Europe PMC abstract"):
+            print("  note: abstract only. Confirm figures from the full text before citing them as in the paper.")
+    if finds:
+        find(text, finds)
+
+
+if __name__ == "__main__":
+    main()

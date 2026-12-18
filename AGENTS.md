@@ -27,6 +27,7 @@ consistent and gets better over time.
 | `scripts/fetch.sh` | Metadata, description and transcript into `cache/<videoId>/` (`meta.md`, `transcript.txt`, `<id>.info.json`). |
 | `scripts/channel.py` | Channel About text, subscriber count, recent uploads and upload cadence into `cache/<id>/channel.md`. |
 | `scripts/frames.py` | Still frames (no captions, no player controls) into `cache/<id>/frames/<mm-ss>.jpg`. |
+| `scripts/fetch_source.py` | One source page as text into `cache/<id>/src/`, with fair fallbacks when a site blocks scripts; prints the URL to cite. `--find` shows matches in context. |
 | `scripts/check_review.py` | Mechanical checks on one review: structure, links, tallies, score arithmetic, verdict rules. |
 | `scripts/apply_job.py` | Supervisor only: re-checks a job, appends its log row, marks it applied, rebuilds the site. |
 | `requirements.txt` + `scripts/setup.sh` | Pinned Python dependencies (yt-dlp, deno, Markdown, a bundled ffmpeg) and the script that installs them into `.venv/`. |
@@ -143,8 +144,8 @@ at the same time, and the supervisor serialises all shared-file changes.
      (**Browser fallback** below). **Save the transcript at once** to `cache/<id>/transcript.txt` (plus
      `meta.md` with title, channel, date, length, description), before extracting claims. A context reset
      must never force a second fetch.
-   - If the description links a source list in a Google Doc, save it as text: `curl -sL
-     "https://docs.google.com/document/d/<docId>/export?format=txt" -o cache/<id>/source_list.txt`. Quotes in it help
+   - If the description links a source list (often a Google Doc), save it with
+     `scripts/fetch_source.py <id> <doc url> --name source_list` (it uses the Doc's text export). Quotes in it help
      find a passage, but they are the channel's own: confirm against the source itself where it can be opened, and
      say so when it can't.
    - Plain web fetch of the watch page returns only the page frame. oEmbed
@@ -172,12 +173,16 @@ at the same time, and the supervisor serialises all shared-file changes.
    page that covers many claims (an encyclopedia entry or review paper) over a search per claim.
    Check all links once, at the end, with a single `curl` loop. A 403 from publishers that block bots
    (Wiley/doi.org, APS, some university sites) is fine if the page opens in a browser.
-   When a site blocks scripts entirely, read and cite a copy that loads: IEA reports as the
-   `iea.blob.core.windows.net` PDFs, Federal Register documents on govinfo.gov, DOJ releases through
-   wire-service copies (Reuters/AP), apa.org pages as the Wayback copy (`web.archive.org/web/2024/<url>`).
-   `CALIBRATION.md` §7 keeps the current list. A scanned PDF with no text layer: render the pages you need with
-   `pdftoppm -r 110 -gray -f N -l M -png` and view the images. For context searches in fetched text, use Python
-   `re`: some `grep` builds (ugrep) reject bounded repeats like `.{0,150}`.
+   **Read sources with** `.venv/bin/python -I scripts/fetch_source.py <id> <url> [--find REGEX]`. It saves the text
+   to `cache/<id>/src/` (reused on re-runs), and when a site blocks scripts it falls back to a fair copy of the same
+   document: a Google Doc's text export, govinfo.gov for the Federal Register, Europe PMC / PMC for papers (full
+   text, else the abstract, which it flags), then the Wayback Machine. **Cite the URL it prints** (the copy actually
+   read). `--find` prints each match in context, which is the quickest way to confirm a figure is on the cited page.
+   It flags scanned PDFs (render pages with the `pdftoppm` command it prints, then view them) and short landing
+   pages that link to the real PDF. It never tries to defeat a bot wall; if every route fails, use the Browser
+   fallback or another source. Other known copies are in `CALIBRATION.md` §7 (e.g. IEA reports as
+   `iea.blob.core.windows.net` PDFs, DOJ releases through Reuters/AP). Use Python `re` or `--find` for context
+   searches: some `grep` builds (ugrep) reject bounded repeats like `.{0,150}`.
 5. **Score** using the rubric below (calculate `accuracy` and the verdict with the formulas; show the arithmetic in the report), then write `reviews/<date>_<id>.md` from the template.
 6. **Write the job hand-off** `jobs/<id>.md` from `templates/job.md`:
    - the `log.csv` row as one CSV line that matches the `log.csv` header exactly (26 fields, revision 0,

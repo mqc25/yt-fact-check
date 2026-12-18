@@ -47,6 +47,9 @@ def main() -> None:
     report(sys.version_info >= (3, 10), "Python 3.10+", sys.version.split()[0])
     for tool in ("bash", "curl", "git"):
         report(shutil.which(tool) is not None, tool, shutil.which(tool) or "not on PATH", required=tool != "git")
+    for tool, why in (("pdftotext", "PDF sources in fetch_source.py"), ("pdftoppm", "pages of scanned PDFs")):
+        where = shutil.which(tool)
+        report(where is not None, f"{tool} ({why})", where or "not on PATH (optional: poppler-utils)", required=False)
 
     print("Project environment (.venv, from scripts/setup.sh)")
     py = VENV_BIN / "python"
