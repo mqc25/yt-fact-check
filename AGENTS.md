@@ -27,10 +27,11 @@ consistent and gets better over time.
 | `scripts/fetch.sh` | Metadata, description and transcript into `cache/<videoId>/` (`meta.md`, `transcript.txt`, `<id>.info.json`). Metadata first, then manual English captions, then one auto track; each step retried once. |
 | `scripts/channel.py` | Channel About text, subscriber count, recent uploads and upload cadence into `cache/<id>/channel.md`. |
 | `scripts/frames.py` | Still frames (no captions, no player controls) into `cache/<id>/frames/<mm-ss>.jpg`. |
+| `scripts/voice_check.py` | Optional (`scripts/setup.sh --audio`): a few audio clips into `cache/<id>/audio/`, scored by an open AI-voice detector into `cache/<id>/voice_check.md`. |
 | `scripts/fetch_source.py` | One source page as text into `cache/<id>/src/`, with fair fallbacks when a site blocks scripts; prints the URL to cite. `--find` shows matches in context; `--links` lists the page's outbound links (a citations page's footnote URLs). |
 | `scripts/check_review.py` | Mechanical checks on one review: structure, links, tallies, score arithmetic, verdict rules. |
 | `scripts/apply_job.py` | Supervisor only: re-checks a job, appends its log row, marks it applied, rebuilds the site. |
-| `requirements.txt` + `scripts/setup.sh` | Pinned Python dependencies (yt-dlp, deno, Markdown, a bundled ffmpeg) and the script that installs them into `.venv/`. |
+| `requirements.txt` + `scripts/setup.sh` | Pinned Python dependencies (yt-dlp, deno, Markdown, a bundled ffmpeg) and the script that installs them into `.venv/`. `requirements-audio.txt` (CPU PyTorch, transformers) is the optional extra for `voice_check.py`, installed with `scripts/setup.sh --audio`; its model weights go to `.models/` (git-ignored). |
 | `cache/` | Raw downloads. Can be deleted and fetched again. |
 | `scripts/build_site.py` + `scripts/site_assets/` | Generates the website into `site/`. |
 | `scripts/serve.py` | Optional local web server for `site/` (`--lan` for other devices). It's for the user to run: it blocks until stopped, so an agent should only start it in the background when asked. |
@@ -139,6 +140,13 @@ at the same time, and the supervisor serialises all shared-file changes.
    - `.venv/bin/python -I scripts/frames.py <id>`: 7 evenly spaced frames (`--n 10`, or `--at 1:05,6:10` for
      specific moments, e.g. to zoom in on a possible watermark). **View the images** if you can; otherwise
      treat visuals as not inspected (see Agent capabilities).
+   - `.venv/bin/python -I scripts/voice_check.py <id>`, for any narrated video: scores 3 clips of 30 s with an open
+     AI-voice detector (`P(AI voice)`, verdict `ai` / `mixed` / `uncertain` / `human`). If it says it needs the audio extras, the
+     voice counts as **not inspected**. Quote the overall score and verdict in the AI-assist row. It is one signal, not
+     proof: weigh it with the voice's own traits and the CALIBRATION.md §3 voice-check row for known channels. It scores
+     only the original-language track (`Audio track` line in `voice_check.md`): YouTube's auto-dubs are synthetic and never count.
+   - To compare against the channel's other uploads (a script template, a recurring voice), save their captions to
+     `cache/<id>/related/` (e.g. `yt-dlp --skip-download --write-auto-subs --sub-langs en-orig -P cache/<id>/related <url>`).
    - If `fetch.sh` fails (YouTube changes break yt-dlp; the supervisor bumps the pin in `requirements.txt`
      and re-runs `scripts/setup.sh`), report it as an issue and use a browser if the agent has one
      (**Browser fallback** below). **Save the transcript at once** to `cache/<id>/transcript.txt` (plus
@@ -314,7 +322,13 @@ Score `ai_script`, `ai_voice` and `ai_visuals` separately against these bands. L
 
 `ai_overall` is judged, **not** averaged. Weight each component by how much of the video it covers.
 A component you couldn't inspect (for example, visuals not viewed) stays in the 10–30 band unless the channel's
-track record suggests otherwise, and the report says it wasn't inspected.
+track record suggests otherwise, and the report says it wasn't inspected. *Track record* means this channel's earlier
+reviews (`channels.md`) or its own disclosure of how that component is made. A new channel's upload rate and facelessness
+count toward `ai_script` and `ai_overall`, not toward the component nobody inspected.
+`ai_voice` from `scripts/voice_check.py`: verdict `ai` puts the voice in the 85–100 band unless a human signal
+contradicts it (a credited or on-camera narrator, a known human voice); `human` is a human signal (0–30, with other
+evidence); `mixed` and `uncertain` decide nothing. Tested on 13 videos: 3 known AI voices all `ai`, 9 of 10 human
+narrators `human`; the 10th, a credited narrator over a music bed, scored 0.99 but split across clips (now `mixed`). A narrator heard by the user or reviewer outranks the detector.
 AI help isn't automatically bad: this measures likelihood, not quality.
 
 ### Verdict: worked out from the scores, checking each rule in order

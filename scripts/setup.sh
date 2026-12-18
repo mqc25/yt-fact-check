@@ -2,6 +2,7 @@
 # Create the project's Python environment in .venv/, install requirements.txt into it,
 # and create the local review-data files from templates/data/ if they don't exist yet.
 # Usage: scripts/setup.sh            (safe to re-run; upgrades to the pinned versions)
+#        scripts/setup.sh --audio    (also installs requirements-audio.txt for scripts/voice_check.py, about 1 GB)
 #
 # Works without the system python3-venv / python3-pip packages: the venv is created
 # --without-pip and pip is bootstrapped from the official get-pip.py.
@@ -27,6 +28,9 @@ if ! "$PY" -m pip --version >/dev/null 2>&1; then
 fi
 
 "$PY" -m pip install --quiet --upgrade -r "$ROOT/requirements.txt"
+if [[ "${1:-}" == "--audio" ]]; then
+  "$PY" -m pip install --quiet --upgrade -r "$ROOT/requirements-audio.txt"
+fi
 
 # Put the bundled ffmpeg (imageio-ffmpeg) on the venv's PATH as .venv/bin/ffmpeg, for scripts/frames.py.
 ln -sf "$("$PY" -I -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" "$VENV/bin/ffmpeg"

@@ -6,6 +6,9 @@ __pycache__/
 # Raw downloads: can be deleted and fetched again (scripts/fetch.sh)
 cache/
 
+# Detector model weights for scripts/voice_check.py (downloaded on first use)
+/.models/
+
 # Generated website: rebuild with scripts/build_site.py
 site/
 

@@ -27,6 +27,7 @@ scripts/setup.sh
 
 `setup.sh` installs the pinned tools (yt-dlp, its deno JS runtime, a bundled ffmpeg, Markdown) and creates
 the empty local data files. `doctor.py` checks it all and tests that YouTube can be read.
+For the optional synthetic-voice check, run `scripts/setup.sh --audio` (CPU-only PyTorch, about 1 GB).
 
 ## 2. Set up your agent
 
@@ -87,6 +88,7 @@ All are run with `.venv/bin/python -I` (or directly, for the `.sh` files). The a
 | `scripts/fetch.sh <url>` | Metadata + transcript → `cache/<id>/`. |
 | `scripts/channel.py <id>` | Channel About text, recent uploads, upload cadence → `cache/<id>/channel.md`. |
 | `scripts/frames.py <id> [--n 7 \| --at 1:05,6:10]` | Still frames → `cache/<id>/frames/`. |
+| `scripts/voice_check.py <id> […]` | Optional: scores the narration with an open AI-voice detector → `cache/<id>/voice_check.md`. Needs `scripts/setup.sh --audio` (about 1 GB of PyTorch, plus 1.3 GB of model weights on first use). |
 | `scripts/fetch_source.py <id> <url> [--find REGEX]` | One source as text → `cache/<id>/src/`. Falls back to a Doc export, govinfo, Europe PMC/PMC or the Wayback Machine when a site blocks scripts, and prints the URL to cite. `--links` lists the page's outbound links. |
 | `scripts/check_review.py <id> [--links]` | Mechanical checks on a report: structure, arithmetic, verdict rules, dead links. |
 | `scripts/apply_job.py <id>` | Merge a checked review into `log.csv` and rebuild the site. |
