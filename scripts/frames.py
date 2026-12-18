@@ -70,8 +70,11 @@ def main() -> None:
 
     written = []
     for t in times:
-        name = f"{int(t) // 60:02d}-{int(t) % 60:02d}.jpg"
-        out = frames_dir / name
+        stem = f"{int(t) // 60:02d}-{int(t) % 60:02d}"
+        out, k = frames_dir / f"{stem}.jpg", 1
+        while out.exists():  # never overwrite: an earlier frame from the same second may show another scene
+            k += 1
+            out = frames_dir / f"{stem}-{k}.jpg"
         r = subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", str(video),
                             "-frames:v", "1", "-q:v", "3", str(out)], capture_output=True, text=True)
         if r.returncode == 0 and out.exists():
