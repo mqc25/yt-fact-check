@@ -76,18 +76,25 @@ def load_videos():
     by_id = defaultdict(list)
     for r in rows:
         by_id[r["video_id"]].append(r)
+    # log.csv is append-only, so a video's first row says when it was first reviewed. Dates have no time of day,
+    # so same-day reviews are ordered by that row position (newest first); later revision rows don't move a video.
+    first_row = {}
+    for i, r in enumerate(rows):
+        first_row.setdefault(r["video_id"], i)
     videos = []
     for vid, hist in by_id.items():
         hist.sort(key=lambda r: int(r.get("revision") or 0))
         cur = dict(hist[-1])
         cur["history"] = hist
+        cur["first_reviewed"] = hist[0]["date_reviewed"]
+        cur["seq"] = first_row[vid]
         report = ROOT / cur.get("report", "") if cur.get("report") else None
         cur["body"], cur["fm"] = "", {}
         if report and report.is_file():
             cur["fm"], cur["body"] = split_frontmatter(report.read_text())
         cur["claims"] = tally_claims(cur["body"])
         videos.append(cur)
-    videos.sort(key=lambda v: (v["date_reviewed"], v["video_id"]), reverse=True)
+    videos.sort(key=lambda v: (v["first_reviewed"], v["seq"]), reverse=True)
     return videos
 
 
@@ -220,7 +227,7 @@ def build_index(videos) -> str:
     data = [
         {
             "id": v["video_id"], "title": v["title"], "channel": v["channel"], "url": v["url"],
-            "topic": v["topic"], "upload": v["upload_date"], "reviewed": v["date_reviewed"],
+            "topic": v["topic"], "upload": v["upload_date"], "reviewed": v["first_reviewed"], "seq": v["seq"],
             "duration": v["duration"], "acc": num(v["accuracy"]), "auth": num(v["authenticity"]),
             "nov": num(v["novelty"]), "ai": num(v["ai_overall"]), "verdict": v["verdict"],
             "vclass": verdict_class(v["verdict"]), "conf": v["confidence"], "note": v["note"],

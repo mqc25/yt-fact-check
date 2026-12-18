@@ -29,7 +29,7 @@
     fc.value = params.get("c") || ""; sort.value = params.get("s") || "reviewed";
 
     const sorters = {
-      reviewed: (a, b) => b.reviewed.localeCompare(a.reviewed),
+      reviewed: (a, b) => b.reviewed.localeCompare(a.reviewed) || b.seq - a.seq,
       upload: (a, b) => b.upload.localeCompare(a.upload),
       acc: (a, b) => (b.acc ?? -1) - (a.acc ?? -1),
       "acc-": (a, b) => (a.acc ?? 99) - (b.acc ?? 99),
