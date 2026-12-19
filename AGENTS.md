@@ -30,7 +30,7 @@ consistent and gets better over time.
 | `scripts/share.py` | Video claims and the merge lock, for when several copies of this repo (e.g. two computers) share one `data/` folder. State in `data/.locks/`. |
 | `scripts/fetch.sh` | Metadata, description and transcript into `cache/<videoId>/` (`meta.md`, `transcript.txt`, `<id>.info.json`). Metadata first, then manual English captions, then one auto track; each step retried once. |
 | `scripts/channel.py` | Channel About text, subscriber count, recent uploads and upload cadence into `cache/<id>/channel.md`. |
-| `scripts/frames.py` | Still frames (no captions, no player controls) into `cache/<id>/frames/<mm-ss>.jpg`. |
+| `scripts/frames.py` | Still frames (no captions, no player controls) into `cache/<id>/frames/<mm-ss>.jpg`; `--sheet` tiles the saved ones into `cache/<id>/sheets/`. |
 | `scripts/voice_check.py` | Optional (`scripts/setup.sh --audio`, or `--audio-gpu` for an NVIDIA GPU, which it then uses by itself): a few audio clips into `cache/<id>/audio/`, scored by an open AI-voice detector into `cache/<id>/voice_check.md`. |
 | `scripts/fetch_source.py` | One source page as text into `cache/<id>/src/`, with fair fallbacks when a site blocks scripts; prints the URL to cite. `--find` shows matches in context; `--links` lists the page's outbound links (a citations page's footnote URLs). |
 | `scripts/check_review.py` | Mechanical checks on one review: structure, links, tallies, score arithmetic, verdict rules. |
@@ -144,7 +144,8 @@ Hold the merge lock (step 3) for these edits too.
 
 You write **only** `cache/<id>/`, `data/reviews/<today>_<id>.md` and `data/jobs/<id>.md`. **Never edit** shared files
 (see Roles), even if a script or rule blocks you: record it as an issue instead. Other workers may be running
-at the same time, and the supervisor serialises all shared-file changes.
+at the same time, and the supervisor serialises all shared-file changes. Leave leftover files in `cache/` alone: it is
+disposable, and a delete command can be blocked by a safety check.
 
 1. **Read the history first**: all of `data/CALIBRATION.md`, the channel's entry in `data/channels.md`, `data/log.csv`
    (look for similar topics or the same channel), `templates/review.md` and `templates/job.md`. In particular:
@@ -166,7 +167,8 @@ at the same time, and the supervisor serialises all shared-file changes.
      runtime uploaded in the last 14 days (an AI-assist signal). Writer, narrator and studio credits are
      usually in the video description (`meta.md`).
    - `.venv/bin/python -I scripts/frames.py <id>` (run by `gather.py`): 7 evenly spaced frames (by hand: `--n 10`, or `--at 1:05,6:10` for
-     specific moments, e.g. to zoom in on a possible watermark). **View the images** if you can; otherwise
+     specific moments, e.g. to zoom in on a possible watermark). With many frames, `--sheet` tiles the saved ones 9 to an image in
+     `cache/<id>/sheets/`, without downloading again. **View the images** if you can; otherwise
      treat visuals as not inspected (see Agent capabilities).
    - `.venv/bin/python -I scripts/voice_check.py <id>` (run by `gather.py`; ignore it if the video has no narration): scores 3 clips of 30 s with an open
      AI-voice detector (`P(AI voice)`, verdict `ai` / `uncertain` / `human`). Above 0.5 it re-scores the clips with the lows removed

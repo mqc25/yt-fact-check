@@ -16,7 +16,7 @@ Like a browser, it keeps session cookies for the run: a document link that bounc
 If every route fails, open the page in a browser (see AGENTS.md, Browser fallback).
 
 Writes cache/<videoId>/src/<name>.txt with a header that says which copy was read and which URL to cite
-(PDFs are also kept as .pdf). A cached file is reused unless --refresh is given, so --find can be re-run
+(PDFs are also kept as .pdf; Word .docx files are read as text). A cached file is reused unless --refresh is given, so --find can be re-run
 without fetching again. --find prints each match with context, using Python re (case-insensitive).
 For HTML pages the outbound links (in page order, with their text) go to <name>.links.txt: a footnoted
 script or citations page keeps its source URLs there. --links prints that file.
@@ -24,6 +24,7 @@ script or citations page keeps its source URLs there. --links prints that file.
 import gzip
 import http.cookiejar
 import html
+import io
 import json
 import re
 import shutil
@@ -32,6 +33,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,6 +45,10 @@ BOT_WALL = re.compile(
     r"_Incapsula_Resource|Incapsula incident|cf-chl|challenge-platform|Just a moment\.\.\.|Attention Required! \| Cloudflare"
     r"|g-recaptcha|recaptcha/api|Please enable JS and disable any ad blocker|Request unsuccessful\. Incapsula"
     r"|Access Denied</title>|captcha-delivery|px-captcha|Pardon Our Interruption", re.I)
+# Interstitials that say so in their visible text, and are too long for the MIN_TEXT test (e.g. ctext.org)
+WALL_TEXT = re.compile(r"Checking the security of your connection|Checking your browser before accessing"
+                       r"|Verify(?:ing)? (?:that )?you are (?:a )?human", re.I)
+WALL_MAX = 3000  # a longer page that merely quotes such a phrase is a real article
 BOT_HOST = re.compile(r"unblock|captcha|challenge|are-you-human|validate\.perfdrive", re.I)
 
 
@@ -136,11 +142,30 @@ def pdf_to_text(raw: bytes, pdf_path: Path) -> str:
     return text
 
 
+def docx_to_text(raw: bytes):
+    """Text of a Word .docx (tables included), or None if this zip isn't one."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            if "word/document.xml" not in z.namelist():
+                return None
+            xml = z.read("word/document.xml").decode("utf-8", "replace")
+    except zipfile.BadZipFile:
+        return None
+    xml = re.sub(r"</w:p>|<w:br\b[^>]*>", "\n", xml)
+    xml = re.sub(r"</w:tc>|<w:tab\b[^>]*>", " ", xml)
+    text = html.unescape(re.sub(r"<[^>]+>", "", xml))  # no space: Word splits words across runs
+    return re.sub(r"\n\s*\n+", "\n\n", re.sub(r"[ \t]+", " ", text)).strip()
+
+
 def decode(final: str, ctype: str, raw: bytes, pdf_path: Path) -> str:
     PDF_LINKS.clear()
     PAGE_LINKS.clear()
     if "pdf" in ctype or raw[:5] == b"%PDF-":
         return pdf_to_text(raw, pdf_path)
+    if raw[:4] == b"PK\x03\x04":  # a zip: Word files are readable, anything else is not text
+        if text := docx_to_text(raw):
+            return text
+        raise OSError("a zip-based file that isn't a readable .docx (a spreadsheet or archive?); no text extracted")
     body = raw.decode("utf-8", "replace")
     if "json" in ctype:
         return body
@@ -151,6 +176,8 @@ def decode(final: str, ctype: str, raw: bytes, pdf_path: Path) -> str:
         if len(text) < MIN_TEXT:  # a bot-wall script inside a real article (archived copies keep it) is fine
             why = "bot-wall page" if BOT_WALL.search(body[:200000]) else "a script-only shell?"
             raise Blocked(f"only {len(text)} characters of text ({why})")
+        if len(text) < WALL_MAX and WALL_TEXT.search(text):
+            raise Blocked(f"only a security-check page ({len(text)} characters)")
         PDF_LINKS[:] = sorted({urllib.parse.urljoin(final, html.unescape(h)) for h in re.findall(r'href="([^"]+)"', body)
                                if DOC_URL.search(h)})[:8]
         PAGE_LINKS[:] = page_links(body, final)
