@@ -14,16 +14,20 @@ consistent and gets better over time.
 | Path | What it holds |
 |---|---|
 | `AGENTS.md` | **These instructions** (the single source). `CLAUDE.md` and `GEMINI.md` import it and add tool-specific notes. |
-| `log.csv` | One row per reviewed video. The source of truth for scores. Never delete rows; add a revision row instead. |
-| `reviews/YYYY-MM-DD_<videoId>.md` | Full report for each video: claims checked, sources, reasoning. |
-| `CALIBRATION.md` | What the project has learned: signals for each dimension, precedent examples for each score, verified reference values, topic benchmarks, rubric changes, and a lessons log. |
-| `channels.md` | Track record for each channel, updated after every review. |
+| **`data/`** | **Everything this project has learned, in one portable folder**: every `data/…` row in this table. |
+| `data/log.csv` | One row per reviewed video. The source of truth for scores. Never delete rows; add a revision row instead. |
+| `data/reviews/YYYY-MM-DD_<videoId>.md` | Full report for each video: claims checked, sources, reasoning. |
+| `data/CALIBRATION.md` | What the project has learned: signals for each dimension, precedent examples for each score, verified reference values, topic benchmarks, rubric changes, and a lessons log. |
+| `data/channels.md` | Track record for each channel, updated after every review. |
 | `templates/review.md` | Skeleton for a new report. |
 | `templates/job.md` | Skeleton for a worker's hand-off: log row, proposed updates, hard calls, issues, supervisor review. |
-| `jobs/<videoId>.md` | One hand-off per video. `status: submitted` → `applied` (or `returned`). Kept as the audit trail. |
-| `issues.md` | Ledger of every issue workers report, with the supervisor's ruling and fix. |
+| `data/jobs/<videoId>.md` | One hand-off per video. `status: submitted` → `applied` (or `returned`). Kept as the audit trail. |
+| `data/issues.md` | Ledger of every issue workers report, with the supervisor's ruling and fix. |
 | `.claude/agents/fact-checker.md` | Claude Code's sub-agent wrapper for the worker. It points back to this file. |
 | `scripts/doctor.py` | Checks the setup (Python, `.venv` tools, data files; `--online` tests YouTube access) and lists what the agent must be able to do. |
+| `scripts/gather.py` | **The worker's first command.** Runs `fetch.sh`, then `channel.py`, `frames.py` and `voice_check.py` at the same time in the background; `--wait` collects their results. State in `cache/<id>/gather.json`. |
+| `scripts/slots.py` | Machine-wide queue used by those scripts, so parallel workers share the processor, memory and YouTube access. Limits scale with the machine; run it alone to see them and what is running. |
+| `scripts/share.py` | Video claims and the merge lock, for when several copies of this repo (e.g. two computers) share one `data/` folder. State in `data/.locks/`. |
 | `scripts/fetch.sh` | Metadata, description and transcript into `cache/<videoId>/` (`meta.md`, `transcript.txt`, `<id>.info.json`). Metadata first, then manual English captions, then one auto track; each step retried once. |
 | `scripts/channel.py` | Channel About text, subscriber count, recent uploads and upload cadence into `cache/<id>/channel.md`. |
 | `scripts/frames.py` | Still frames (no captions, no player controls) into `cache/<id>/frames/<mm-ss>.jpg`. |
@@ -40,9 +44,11 @@ consistent and gets better over time.
 ## Setup
 
 The folder is a git repo that holds **only the tooling** (rules, agent wrappers, templates, scripts). The review data
-(`log.csv`, `reviews/`, `jobs/`, `channels.md`, `issues.md`, `CALIBRATION.md`) is local and git-ignored. Never commit
-it. On a fresh clone, `scripts/setup.sh` creates those files from the empty starters in `templates/data/`. When a
-rule, signal or rubric change should ship with the tooling, edit `templates/data/CALIBRATION.md` too, with no video ids.
+all lives in **`data/`**, which is local and git-ignored. Never commit it.
+`data/` is self-contained: copying that one folder into another clone carries the whole review history, so paths stored
+inside it (the `report` column, links between its files) are relative to `data/`. Nothing else needs copying: `cache/`,
+`site/`, `.models/` and `.venv/` can all be recreated. On a fresh clone, `scripts/setup.sh` creates the files in `data/`
+from the empty starters in `templates/data/`, and never overwrites existing ones. When a rule, signal or rubric change should ship with the tooling, edit `templates/data/CALIBRATION.md` too, with no video ids.
 Python dependencies are pinned in `requirements.txt` and live in `.venv/` (git-ignored, like `cache/` and `site/`).
 Create or update the venv with `scripts/setup.sh`. It needs no sudo, no system pip and no python3-venv package.
 Run every script with `.venv/bin/python -I`. If anything fails, run `.venv/bin/python -I scripts/doctor.py --online` first.
@@ -70,10 +76,16 @@ The workspace runs as a **supervisor** plus **one fact-checker worker per link**
 
 | Files | Written by |
 |---|---|
-| `cache/<id>/`, `reviews/<date>_<id>.md`, `jobs/<id>.md` | worker (its own video only) |
-| `log.csv`, `channels.md`, `CALIBRATION.md`, `issues.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `templates/`, `scripts/`, `.claude/`, `site/` | supervisor only |
+| `cache/<id>/`, `data/reviews/<date>_<id>.md`, `data/jobs/<id>.md` | worker (its own video only) |
+| `data/log.csv`, `data/channels.md`, `data/CALIBRATION.md`, `data/issues.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `templates/`, `scripts/`, `.claude/`, `site/` | supervisor only |
 
 Workers can run in parallel because they never touch shared files. The supervisor merges one job at a time.
+
+**Several supervisors.** `data/` may be a link to a folder that another copy of this repo (another computer) uses too, so
+always act as if one is. `scripts/share.py` keeps them apart: a **claim** per video, and one **merge lock** for the shared
+files in `data/`. Exit code 4 means the other copy holds it: tell the user which one, and don't work around it. Use
+`--take-over` only when the script offers it **and** the user confirms that the other copy isn't working. Run only one
+supervisor session per repo copy, because claims and the lock belong to the copy.
 
 **Single-agent mode.** If the agent can't start sub-agents, the one session does both roles, one video at a time:
 run the Worker procedure (steps 1–7) for the video, then switch to supervisor and run the Supervisor workflow
@@ -82,12 +94,14 @@ the job's `## Supervisor review`, since the check isn't independent.
 
 ## Supervisor workflow (when the user posts one or more links)
 
-1. **Dispatch.** For each link, check `log.csv` (already reviewed? Ask whether to re-score it as a new
-   revision) and `jobs/` (already in progress?). Then start one worker per link, in parallel if the agent
-   can, with this prompt:
+1. **Dispatch.** For each link, check `data/log.csv` (already reviewed? Ask whether to re-score it as a new
+   revision) and `data/jobs/` (already in progress?). Claim the videos with
+   `.venv/bin/python -I scripts/share.py claim <id> …` and skip any that another copy holds. Then start one worker per
+   link, in parallel if the agent can, with this prompt:
    > You are a fact-checker worker. Read `AGENTS.md` and follow the **Worker procedure** exactly, for this one video: `<url>`
    - Use the agent's own way to start sub-agents (Claude Code: see `CLAUDE.md`). With none, use single-agent mode.
    - Tell the user which jobs started. Handle each hand-back as it arrives; don't wait for all of them.
+   - If a review is dropped, give the claim back: `.venv/bin/python -I scripts/share.py release <id>`.
 2. **Check each hand-back.**
    1. *Mechanical:* `.venv/bin/python -I scripts/check_review.py <id> --links`. Fix trivial errors yourself
       (a tally, a missing Sources entry, a typo). Send anything that needs more research back to the worker
@@ -97,53 +111,66 @@ the job's `## Supervisor review`, since the check isn't independent.
       - every **hard call** listed in the job: re-test it against the rubric anchors and the §2 precedents;
       - every **❌** and every **core 🟡**: open the cited source and confirm it says what the report says;
       - **2 more claims at random**, at least one of them ✅;
-      - **consistency**: is the same kind of evidence scored the same way as in earlier `log.csv` rows?
+      - **consistency**: is the same kind of evidence scored the same way as in earlier `data/log.csv` rows?
       - **AI-assist and authenticity**: do the listed signals justify the band and the deductions?
    3. Write the outcome in the job's `## Supervisor review`: what was re-verified, what changed, and why.
       If a score changes, edit the report **and** the job's log row, re-run the check, and add a
       "supervisor adjustment" line to the report's Revision log.
-3. **Rule on every reported issue.** Reproduce it if you can, then add it to `issues.md` with a ruling.
+3. **Take the merge lock** before editing any shared file in `data/`: `.venv/bin/python -I scripts/share.py lock`. Then
+   **re-read the files you are about to edit**: what you read earlier may be out of date. Do slow work (reproducing
+   issues, opening sources) before taking it, because another copy can't merge meanwhile.
+4. **Rule on every reported issue.** Reproduce it if you can, then add it to `data/issues.md` with a ruling.
    Fix valid issues at the right level:
    - one report wrong: fix the report;
    - a script bug: fix the script and re-run the check;
-   - a rule gap or conflict: edit `AGENTS.md` or a template, and add a `CALIBRATION.md` §5 or §7 entry.
+   - a rule gap or conflict: edit `AGENTS.md` or a template, and add a `data/CALIBRATION.md` §5 or §7 entry.
 
-   Look for repeats in `issues.md` first. An issue that keeps coming back needs a rule or script fix, not another one-off.
-4. **Merge**, one job at a time: `.venv/bin/python -I scripts/apply_job.py <id>`. This re-checks the job, appends the
-   log row, marks the job `applied` and rebuilds the site. Then apply the job's proposed `channels.md` and
-   `CALIBRATION.md` changes by hand, against what is already there (workers running in parallel may propose
+   Look for repeats in `data/issues.md` first. An issue that keeps coming back needs a rule or script fix, not another one-off.
+5. **Merge**, one job at a time: `.venv/bin/python -I scripts/apply_job.py <id>`. This re-checks the job, appends the
+   log row, marks the job `applied` and rebuilds the site. Then apply the job's proposed `data/channels.md` and
+   `data/CALIBRATION.md` changes by hand, against what is already there (workers running in parallel may propose
    the same item). If you edit after applying, rebuild: `.venv/bin/python -I scripts/build_site.py`.
-5. **Reply** for each video: the scores table, the verdict, the 3 most important findings, the confidence,
+   Then release the lock, also if something went wrong: `.venv/bin/python -I scripts/share.py unlock`.
+6. **Reply** for each video: the scores table, the verdict, the 3 most important findings, the confidence,
    the page link that `apply_job.py` printed, what the supervisor changed, and the issues with their rulings.
 
 If the user disagrees with a verdict, or later evidence shows it was wrong: add a revision row
-to `log.csv` with the same `video_id`, `revision` + 1, and a note. Record the lesson in `CALIBRATION.md`.
+to `data/log.csv` with the same `video_id`, `revision` + 1, and a note. Record the lesson in `data/CALIBRATION.md`.
+Hold the merge lock (step 3) for these edits too.
 
 ## Worker procedure (what each fact-checker does for its one link)
 
-You write **only** `cache/<id>/`, `reviews/<today>_<id>.md` and `jobs/<id>.md`. **Never edit** shared files
+You write **only** `cache/<id>/`, `data/reviews/<today>_<id>.md` and `data/jobs/<id>.md`. **Never edit** shared files
 (see Roles), even if a script or rule blocks you: record it as an issue instead. Other workers may be running
 at the same time, and the supervisor serialises all shared-file changes.
 
-1. **Read the history first**: all of `CALIBRATION.md`, the channel's entry in `channels.md`, `log.csv`
+1. **Read the history first**: all of `data/CALIBRATION.md`, the channel's entry in `data/channels.md`, `data/log.csv`
    (look for similar topics or the same channel), `templates/review.md` and `templates/job.md`. In particular:
    - Use §1 *Signals* as a checklist while reading the transcript.
    - Check §3 *Reference values* before searching for a number.
    - Check §4 *Topic benchmarks* for existing coverage and known myths.
    - Compare draft scores against the §2 *Precedents* rows.
 2. **Gather evidence**, best source first:
-   - `scripts/fetch.sh <url>`: metadata, description and transcript in seconds. Always try it first.
-     It writes `cache/<id>/meta.md`, `transcript.txt` and `<id>.info.json`.
-   - `.venv/bin/python -I scripts/channel.py <id>`: the channel's About text and recent uploads, with the
+   - **Start with `.venv/bin/python -I scripts/gather.py <url>`.** It returns within seconds with the metadata, description
+     and transcript, and runs the slow scripts (channel, frames, voice check) in the background, all at once. **Don't wait
+     for them**: go on to the claims (step 3) and the source checks (step 4). Before scoring (step 5), collect the results with
+     `.venv/bin/python -I scripts/gather.py <id> --wait`. Exit code 3 means some are still running or queued: carry on and call it
+     again later. The scripts take turns through a machine-wide queue (`scripts/slots.py`), so a wait there is normal when
+     several workers are running; never bypass it or raise its limits. Exit code 4 means another copy of
+     this repo is reviewing the video: stop and hand that back. A step marked `failed` can be re-run with its own
+     script below.
+   - `scripts/fetch.sh <url>` (run by `gather.py`): writes `cache/<id>/meta.md`, `transcript.txt` and `<id>.info.json`.
+   - `.venv/bin/python -I scripts/channel.py <id>` (run by `gather.py`): the channel's About text and recent uploads, with the
      runtime uploaded in the last 14 days (an AI-assist signal). Writer, narrator and studio credits are
      usually in the video description (`meta.md`).
-   - `.venv/bin/python -I scripts/frames.py <id>`: 7 evenly spaced frames (`--n 10`, or `--at 1:05,6:10` for
+   - `.venv/bin/python -I scripts/frames.py <id>` (run by `gather.py`): 7 evenly spaced frames (by hand: `--n 10`, or `--at 1:05,6:10` for
      specific moments, e.g. to zoom in on a possible watermark). **View the images** if you can; otherwise
      treat visuals as not inspected (see Agent capabilities).
-   - `.venv/bin/python -I scripts/voice_check.py <id>`, for any narrated video: scores 3 clips of 30 s with an open
-     AI-voice detector (`P(AI voice)`, verdict `ai` / `mixed` / `uncertain` / `human`). If it says it needs the audio extras, the
-     voice counts as **not inspected**. Quote the overall score and verdict in the AI-assist row. It is one signal, not
-     proof: weigh it with the voice's own traits and the CALIBRATION.md §3 voice-check row for known channels. It scores
+   - `.venv/bin/python -I scripts/voice_check.py <id>` (run by `gather.py`; ignore it if the video has no narration): scores 3 clips of 30 s with an open
+     AI-voice detector (`P(AI voice)`, verdict `ai` / `uncertain` / `human`). Above 0.5 it re-scores the clips with the lows removed
+     (pass 2), because heavily cleaned-up human narration can score as AI on pass 1. If it says it needs the audio extras, the
+     voice counts as **not inspected**. Quote both pass scores and the verdict in the AI-assist row. It is one signal, not
+     proof: weigh it with the voice's own traits and the data/CALIBRATION.md §3 voice-check row for known channels. It scores
      only the original-language track (`Audio track` line in `voice_check.md`): YouTube's auto-dubs are synthetic and never count.
    - To compare against the channel's other uploads (a script template, a recurring voice), save their captions to
      `cache/<id>/related/` (e.g. `yt-dlp --skip-download --write-auto-subs --sub-langs en-orig -P cache/<id>/related <url>`).
@@ -177,7 +204,7 @@ at the same time, and the supervisor serialises all shared-file changes.
    a search snippet is not a source.
    Encode parentheses in URLs (`(` → `%28`, `)` → `%29`).
    The report's `## Sources` section lists every link used, with no duplicates.
-   **Speed:** look in `CALIBRATION.md` §3 first and reuse its links instead of re-searching. Run the
+   **Speed:** look in `data/CALIBRATION.md` §3 first and reuse its links instead of re-searching. Run the
    remaining searches in parallel if the agent can, not one at a time. Prefer one authoritative
    page that covers many claims (an encyclopedia entry or review paper) over a search per claim.
    Check all links once, at the end, with a single `curl` loop. A 403 from publishers that block bots
@@ -189,16 +216,17 @@ at the same time, and the supervisor serialises all shared-file changes.
    read). `--find` prints each match in context, which is the quickest way to confirm a figure is on the cited page.
    It flags scanned PDFs (render pages with the `pdftoppm` command it prints, then view them) and short landing
    pages that link to the real PDF. It never tries to defeat a bot wall; if every route fails, use the Browser
-   fallback or another source. Other known copies are in `CALIBRATION.md` §7 (e.g. IEA reports as
+   fallback or another source. Other known copies are in `data/CALIBRATION.md` §7 (e.g. IEA reports as
    `iea.blob.core.windows.net` PDFs, DOJ releases through Reuters/AP). Use Python `re` or `--find` for context
    searches: some `grep` builds (ugrep) reject bounded repeats like `.{0,150}`.
-5. **Score** using the rubric below (calculate `accuracy` and the verdict with the formulas; show the arithmetic in the report), then write `reviews/<date>_<id>.md` from the template.
-6. **Write the job hand-off** `jobs/<id>.md` from `templates/job.md`:
-   - the `log.csv` row as one CSV line that matches the `log.csv` header exactly (26 fields, revision 0,
+5. **Score** using the rubric below (calculate `accuracy` and the verdict with the formulas; show the arithmetic in the report), then write `data/reviews/<date>_<id>.md` from the template.
+6. **Write the job hand-off** `data/jobs/<id>.md` from `templates/job.md`:
+   - the `data/log.csv` row as one CSV line that matches the `data/log.csv` header exactly (26 fields, revision 0,
+     `report` written relative to `data/`: `reviews/<date>_<id>.md`,
      rubric v4; quote fields containing commas);
    - the 3 most important findings;
-   - the proposed `channels.md` row or change;
-   - proposed `CALIBRATION.md` additions, **only what is new** (a signal not already listed, a score level or
+   - the proposed `data/channels.md` row or change;
+   - proposed `data/CALIBRATION.md` additions, **only what is new** (a signal not already listed, a score level or
      hard call not yet in §2, a number not yet in §3, a topic block for §4, §6 rule disagreements, §7 lessons);
    - the scores you hesitated over (hard calls);
    - **every issue you ran into**, with evidence and a suggested fix: tool failures, dead or paywalled sources,
@@ -208,7 +236,7 @@ at the same time, and the supervisor serialises all shared-file changes.
 8. **Hand back** with this short message (in single-agent mode, go on to the supervisor check instead):
    ```
    JOB <id>: <verdict> · accuracy <x> (core/prec/framing/sourcing) · auth <a> · novelty <n> · AI <ai>% · confidence <c>
-   Report: reviews/<date>_<id>.md · Job: jobs/<id>.md
+   Report: data/reviews/<date>_<id>.md · Job: data/jobs/<id>.md
    Self-check: <PASS | n errors fixed, n warnings explained>
    Hard calls: <dimension: a vs b, one line each, or none>
    Issues: <count>, one line each with type
@@ -311,7 +339,7 @@ Sourcing is **not** scored here. It's `acc_sourcing`.
 
 ### AI-assist likelihood: 0–100%, the estimated chance that AI did a lot of the work
 Score `ai_script`, `ai_voice` and `ai_visuals` separately against these bands. List the signals from
-`CALIBRATION.md` §1 → "AI-assist: signals" that you saw.
+`data/CALIBRATION.md` §1 → "AI-assist: signals" that you saw.
 | Band | Test |
 |---|---|
 | 0–10 | Strong human signals, no AI signals |
@@ -323,12 +351,13 @@ Score `ai_script`, `ai_voice` and `ai_visuals` separately against these bands. L
 `ai_overall` is judged, **not** averaged. Weight each component by how much of the video it covers.
 A component you couldn't inspect (for example, visuals not viewed) stays in the 10–30 band unless the channel's
 track record suggests otherwise, and the report says it wasn't inspected. *Track record* means this channel's earlier
-reviews (`channels.md`) or its own disclosure of how that component is made. A new channel's upload rate and facelessness
+reviews (`data/channels.md`) or its own disclosure of how that component is made. A new channel's upload rate and facelessness
 count toward `ai_script` and `ai_overall`, not toward the component nobody inspected.
 `ai_voice` from `scripts/voice_check.py`: verdict `ai` puts the voice in the 85–100 band unless a human signal
 contradicts it (a credited or on-camera narrator, a known human voice); `human` is a human signal (0–30, with other
-evidence); `mixed` and `uncertain` decide nothing. Tested on 13 videos: 3 known AI voices all `ai`, 9 of 10 human
-narrators `human`; the 10th, a credited narrator over a music bed, scored 0.99 but split across clips (now `mixed`). A narrator heard by the user or reviewer outranks the detector.
+evidence); `uncertain` decides nothing, even when pass 1 is near 1.00: a high pass 1 with a failed pass 2 is typical of
+cleaned-up human narration, but a real AI voice under loud music can look the same. `ai` can still be wrong on a human voice
+after extreme noise removal, so look for a narrator credit first. A narrator heard by the user or reviewer outranks the detector.
 AI help isn't automatically bad: this measures likelihood, not quality.
 
 ### Verdict: worked out from the scores, checking each rule in order
@@ -342,7 +371,7 @@ AI help isn't automatically bad: this measures likelihood, not quality.
 The 3.25 and 3.75 cutoffs are where v3's rounding to 0.5 flipped, so v4 gives the same verdicts as v3.
 
 If judgment disagrees with the rule, keep the rule's verdict, explain the disagreement in the report,
-and add it to `CALIBRATION.md` §6. Repeated disagreements are how the rubric gets fixed.
+and add it to `data/CALIBRATION.md` §6. Repeated disagreements are how the rubric gets fixed.
 
 ### Confidence
 - `high`: full transcript, and every core claim checked against a linked source
@@ -357,6 +386,6 @@ Always say what couldn't be inspected (for example, visuals not viewed), even wh
 - Never score claims you haven't seen. If the transcript wasn't available, say what the review was based on.
 - Prefer primary sources. If a claim can only be checked against other YouTubers, it counts as ❓.
 - Keep scoring consistent with past rows. If a new score breaks an earlier precedent on purpose,
-  say why in `CALIBRATION.md`.
-- Bump the rubric version (v3 → v4, and `RUBRIC` in `scripts/check_review.py`) when the rubric changes, and record it in `CALIBRATION.md`. The `rubric` column in `log.csv` tracks which version each row used.
+  say why in `data/CALIBRATION.md`.
+- Bump the rubric version (v3 → v4, and `RUBRIC` in `scripts/check_review.py`) when the rubric changes, and record it in `data/CALIBRATION.md`. The `rubric` column in `data/log.csv` tracks which version each row used.
 - Never claim a step you couldn't do (no frames viewed, no search tool): say so in the report and lower confidence where the rubric says to.

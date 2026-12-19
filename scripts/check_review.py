@@ -3,8 +3,8 @@
 
 Usage: .venv/bin/python -I scripts/check_review.py <videoId> [--links]
 
-Checks the report (reviews/*_<id>.md) and the scores row: the job hand-off's ## Log row
-(jobs/<id>.md) if it exists, otherwise the latest log.csv revision for that id.
+Checks the report (data/reviews/*_<id>.md) and the scores row: the job hand-off's ## Log row
+(data/jobs/<id>.md) if it exists, otherwise the latest log.csv revision for that id.
 Prints ERROR / WARN / OK lines and exits 1 if there are any errors.
 It checks structure, links and arithmetic only. Whether a claim is TRUE is the supervisor's job.
 """
@@ -21,6 +21,7 @@ from math import floor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data"  # all review data: the one folder to copy to carry this project's history elsewhere
 MARKS = ["✅", "🟡", "❌", "❓"]
 FRONT_KEYS = ["video_id", "url", "title", "channel", "upload_date", "duration", "date_reviewed", "revision", "rubric"]
 VERDICTS = ["Not assessable", "False", "Misleading", "Mixed", "Mostly reliable", "Reliable"]
@@ -163,9 +164,9 @@ def main():
     if len(args) != 1:
         sys.exit(__doc__)
     vid = args[0]
-    reports = sorted(ROOT.glob(f"reviews/*_{vid}.md"))
+    reports = sorted(DATA.glob(f"reviews/*_{vid}.md"))
     if not reports:
-        sys.exit(f"ERROR no report reviews/*_{vid}.md")
+        sys.exit(f"ERROR no report data/reviews/*_{vid}.md")
     report = reports[-1]
     text = report.read_text(encoding="utf-8")
     meta, body = split_frontmatter(text)
@@ -243,8 +244,8 @@ def main():
 
     # Scores row: an unmerged job hand-off first, else the latest log.csv revision
     # (once a job is applied, later revisions live only in log.csv).
-    header = next(csv.reader(open(ROOT / "log.csv", encoding="utf-8")))
-    job = ROOT / "jobs" / f"{vid}.md"
+    header = next(csv.reader(open(DATA / "log.csv", encoding="utf-8")))
+    job = DATA / "jobs" / f"{vid}.md"
     row, origin = None, None
     job_applied = job.exists() and re.search(r"^status:\s*applied", job.read_text(encoding="utf-8"), re.M)
     if job.exists() and not job_applied:
@@ -259,17 +260,17 @@ def main():
             else:
                 row, origin = dict(zip(header, vals)), "job log row"
     else:
-        rows_ = [r for r in csv.DictReader(open(ROOT / "log.csv", encoding="utf-8")) if r["video_id"] == vid]
+        rows_ = [r for r in csv.DictReader(open(DATA / "log.csv", encoding="utf-8")) if r["video_id"] == vid]
         if rows_:
             row, origin = max(rows_, key=lambda r: int(r["revision"] or 0)), "log.csv"
         else:
-            err(f"no jobs/{vid}.md and no log.csv row for {vid}")
+            err(f"no data/jobs/{vid}.md and no log.csv row for {vid}")
 
     if row:
         if row["video_id"] != vid:
             err(f"{origin}: video_id {row['video_id']} != {vid}")
-        if row["report"] != str(report.relative_to(ROOT)):
-            err(f"{origin}: report column {row['report']!r} != {report.relative_to(ROOT)}")
+        if row["report"] != str(report.relative_to(DATA)):  # stored relative to data/
+            err(f"{origin}: report column {row['report']!r} != {report.relative_to(DATA)}")
         for k in ("acc_core", "acc_precision", "acc_framing", "acc_sourcing", "authenticity", "novelty"):
             v = num(row[k])
             if row[k] != "NA" and (v is None or v not in range(1, 6)):

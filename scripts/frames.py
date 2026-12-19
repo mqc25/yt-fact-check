@@ -9,10 +9,12 @@ Usage:
   .venv/bin/python -I scripts/frames.py <videoId> --at 6:10,8:48  # specific timestamps (m:ss or seconds)
 """
 import argparse
-import os
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # "python -I" leaves the script's folder out
+from slots import ytdlp  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 VENV_BIN = ROOT / ".venv" / "bin"
@@ -37,18 +39,15 @@ def main() -> None:
     cache = ROOT / "cache" / vid
     frames_dir = cache / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, PATH=f"{VENV_BIN}{os.pathsep}{os.environ.get('PATH', '')}")
     ffmpeg = str(VENV_BIN / "ffmpeg")
     if not Path(ffmpeg).exists():
         sys.exit("ffmpeg not found in .venv: run scripts/setup.sh")
 
     tmpl = str(cache / "video.%(ext)s")
-    dl = subprocess.run(
-        [str(VENV_BIN / "yt-dlp"), "-q", "--no-warnings", "-f",
-         "worstvideo[height>=360]/worst[height>=360]/worstvideo/worst",
-         "-o", tmpl, "--print", "after_move:filepath", "--no-simulate",
-         f"https://www.youtube.com/watch?v={vid}"],
-        capture_output=True, text=True, env=env, timeout=900)
+    # Prefer a plain file (protocol https): the m3u8 streams come in hundreds of pieces and can take minutes.
+    dl = ytdlp(vid, "-f", "worstvideo[height>=360][protocol=https]/worstvideo[height>=360]/worst[height>=360]/"
+                          "worstvideo/worst",
+               "-o", tmpl, "--print", "after_move:filepath", "--no-simulate")
     if dl.returncode != 0:
         sys.exit(f"download failed:\n{dl.stderr[-800:]}")
     video = Path(dl.stdout.strip().splitlines()[-1])

@@ -66,9 +66,14 @@ def main() -> None:
         report(r.returncode == 0, "torch + transformers (scripts/voice_check.py)",
                r.stdout.strip() or "not installed (optional: scripts/setup.sh --audio)", required=False)
 
-    print("Local data (git-ignored; created by scripts/setup.sh)")
+    print("Review data in data/ (git-ignored; created by scripts/setup.sh)")
     for name in ("log.csv", "channels.md", "issues.md", "CALIBRATION.md", "reviews", "jobs"):
-        report((ROOT / name).exists(), name, "" if (ROOT / name).exists() else "missing: run scripts/setup.sh")
+        found = (ROOT / "data" / name).exists()
+        report(found, f"data/{name}", "" if found else "missing: run scripts/setup.sh")
+
+    if (ROOT / "data").is_symlink():
+        there = (ROOT / "data" / "log.csv").exists()
+        report(there, f"data/ is a link to {os.readlink(ROOT / 'data')}", "" if there else "not reachable: is the share mounted?")
 
     if online:
         print("Network")

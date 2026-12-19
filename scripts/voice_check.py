@@ -1,6 +1,6 @@
 """Score how likely a video's narration is a synthetic (TTS / voice-clone) voice.
 
-Downloads a few short audio clips spread across the video (16 kHz mono WAV, about 2 MB a minute) into
+Downloads the audio track, cuts a few short clips spread across the video (16 kHz mono WAV, 1 MB each) into
 cache/<id>/audio/ and runs them through an open-weights AI-voice detector. Writes cache/<id>/voice_check.md.
 
   .venv/bin/python -I scripts/voice_check.py <videoId> [<videoId> …]    # 3 clips of 30 s each
@@ -12,12 +12,17 @@ Needs the optional audio dependencies (scripts/setup.sh --audio). The weights (1
 Model: tropa-voice-mini, https://huggingface.co/wasitaigeneratedcom/ai-voice-detector-small (Apache-2.0).
 The model code below is re-implemented from that repo's detector.py, so no downloaded code is ever run; only
 the weights and two JSON files are fetched. Its verdict thresholds are the publisher's: "ai" at a 0.5 % false-
-positive rate on their held-out human speech, "human" at or below 0.2, "uncertain" in between. This script adds
-"mixed": the overall score is ai but at least one clip is not (seen on a human narrator over a music bed).
+positive rate on their held-out human speech, "human" at or below 0.2, "uncertain" in between.
+
+Two passes. Pass 1 scores the clips as they are. Only if that score is above 0.5, pass 2 scores them again with
+everything below 500 Hz removed. "ai" needs both passes at the ai threshold. Why: human narration that has been
+heavily cleaned up (noise removal; most TED-Ed lessons since 2025) can score up to 1.00 on pass 1, but drops on
+pass 2, while synthetic voices stay near 1.00. A failed pass 2 means "uncertain", never "human": a real AI voice
+under loud music can fail it too. Extreme noise removal can still push a human voice through both passes.
 
 READ THE RESULT AS ONE SIGNAL, NOT PROOF. The publisher's benchmarks are its own (it sells a hosted version).
 Background music, heavy compression or a voice changer can move the score. Compare it with the channels whose
-voice is already known (CALIBRATION.md §3, "voice_check") before letting it move ai_voice.
+voice is already known (data/CALIBRATION.md §3, "voice_check") before letting it move ai_voice.
 """
 import argparse
 import json
@@ -27,14 +32,20 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # "python -I" leaves the script's folder out
+from slots import score_threads, slot, ytdlp  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 VENV_BIN = ROOT / ".venv" / "bin"
+FFMPEG = str(VENV_BIN / "ffmpeg") if (VENV_BIN / "ffmpeg").exists() else "ffmpeg"
 os.environ.setdefault("HF_HOME", str(ROOT / ".models"))  # keep model weights in the project, not ~/.cache
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 
 REPO = "wasitaigeneratedcom/ai-voice-detector-small"
 REVISION = "4858b4064b1f8530def904e6340d2780ad847160"  # pinned: the weights tested on known voices
 SR = 16000
+RECHECK_ABOVE = 0.5  # pass 1 score that triggers pass 2
+RECHECK_FILTER = "highpass=f=500,highpass=f=500"  # pass 2: cut the low frequencies, 24 dB per octave
 # Best audio of the original-language track: yt-dlp ranks the original (language_preference 10) above
 # YouTube's auto-dubbed tracks (-1); the filter also refuses any dub outright.
 FORMAT = "ba[language_preference>=0]/ba[format_note!*=dubbed]"
@@ -95,7 +106,7 @@ class VoiceDetector:
         self.model = build_model(cfg)
         self.model.load_state_dict(load_file(get("model.safetensors")))
         self.model.eval()
-        torch.set_num_threads(os.cpu_count() or 1)
+        torch.set_num_threads(score_threads())
         self.win = int(self.head["window_seconds"] * SR)
         self.hop = int(self.head["hop_seconds"] * SR)
 
@@ -136,58 +147,56 @@ def fmt(t: float) -> str:
     return f"{int(t) // 60:02d}-{int(t) % 60:02d}"
 
 
-def load_audio(path: Path):
+def load_audio(path: Path, audio_filter: str = "anull"):
     import numpy as np
-    ffmpeg = VENV_BIN / "ffmpeg"
-    out = subprocess.run([str(ffmpeg if ffmpeg.exists() else "ffmpeg"), "-nostdin", "-v", "error", "-i", str(path),
-                          "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], capture_output=True, check=True).stdout
+    out = subprocess.run([FFMPEG, "-nostdin", "-v", "error", "-i", str(path),
+                          "-af", audio_filter, "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], capture_output=True, check=True).stdout
     return np.frombuffer(out, np.float32).copy()
 
 
-def duration(vid: str, env: dict) -> float:
-    info = ROOT / "cache" / vid / f"{vid}.info.json"
-    if info.exists():
-        d = json.loads(info.read_text(encoding="utf-8")).get("duration")
-        if d:
-            return float(d)
-    r = subprocess.run([str(VENV_BIN / "yt-dlp"), "-q", "--no-warnings", "--print", "duration",
-                        f"https://www.youtube.com/watch?v={vid}"], capture_output=True, text=True, env=env, timeout=300)
-    if r.returncode != 0 or not r.stdout.strip():
-        sys.exit(f"could not read the video's duration:\n{r.stderr[-500:]}")
-    return float(r.stdout.strip().splitlines()[-1])
+def duration(path: Path) -> float:
+    r = subprocess.run([FFMPEG, "-i", str(path)], capture_output=True, text=True)
+    h, m, s = r.stderr.split("Duration:")[1].split(",")[0].strip().split(":")
+    return int(h) * 3600 + int(m) * 60 + float(s)
 
 
-def fetch_clips(vid: str, n: int, length: float) -> list[Path]:
-    env = dict(os.environ, PATH=f"{VENV_BIN}{os.pathsep}{os.environ.get('PATH', '')}")
+def fetch_clips(vid: str, n: int, length: float) -> tuple[list[Path], str]:
+    """Download the whole original-language audio track once, cut the clips from it, then delete it.
+
+    (YouTube serves a whole 20-minute track in seconds, but a 30 s section takes 20 s or more.)
+    """
     out_dir = ROOT / "cache" / vid / "audio"
     out_dir.mkdir(parents=True, exist_ok=True)
-    dur = duration(vid, env)
-    length = min(length, dur)
-    # Spread clips over 15–85 % of the video: skips intros, outros and most sponsor reads.
-    lo, hi = dur * 0.15, max(dur * 0.85 - length, dur * 0.15)
-    starts = [lo + (hi - lo) * i / (n - 1) for i in range(n)] if n > 1 else [(dur - length) / 2]
-    clips, track_file = [], out_dir / "track.txt"
-    for s in starts:
-        out = out_dir / f"clip-{fmt(s)}.wav"
-        if not out.exists():
-            # FORMAT is the original-language track. Never "worstaudio": on videos with YouTube's auto-dubs it
-            # picks a synthetic dubbed track (e.g. Arabic), and the detector then rightly calls the voice AI.
-            r = subprocess.run(
-                [str(VENV_BIN / "yt-dlp"), "-q", "--no-warnings", "-f", FORMAT, "--no-simulate",
-                 "--print", "%(format_id)s | %(language)s | %(format_note)s",
-                 "--download-sections", f"*{s:.0f}-{s + length:.0f}", "-x", "--audio-format", "wav",
-                 "--postprocessor-args", f"ffmpeg:-ac 1 -ar {SR}", "-o", str(out.with_suffix(".%(ext)s")),
-                 f"https://www.youtube.com/watch?v={vid}"],
-                capture_output=True, text=True, env=env, timeout=600)
-            if r.returncode != 0 or not out.exists():
-                print(f"clip at {fmt(s)} failed: {r.stderr.strip()[-300:]}", file=sys.stderr)
-                continue
-            track_file.write_text(r.stdout.strip().splitlines()[-1] + "\n", encoding="utf-8")
-        clips.append(out)
-    track = track_file.read_text(encoding="utf-8").strip() if track_file.exists() else "unknown (clips from an older run)"
-    if "dubbed" in track.lower():
-        sys.exit(f"{vid}: the audio track is a dub ({track}); delete cache/{vid}/audio/ and re-run")
-    return clips, track
+    track_file = out_dir / "track.txt"
+    clips = sorted(out_dir.glob("clip-*.wav"))
+    if len(clips) < n:
+        # FORMAT is the original-language track. Never "worstaudio": on videos with YouTube's auto-dubs it
+        # picks a synthetic dubbed track (e.g. Arabic), and the detector then rightly calls the voice AI.
+        r = ytdlp(vid, "-f", FORMAT, "--no-simulate", "--force-overwrites",
+                  "--print", "%(format_id)s | %(language)s | %(format_note)s", "--print", "after_move:filepath",
+                  "-o", str(out_dir / "track.%(ext)s"))
+        if r.returncode != 0:
+            sys.exit(f"{vid}: audio download failed:\n{r.stderr.strip()[-500:]}")
+        info, path = r.stdout.strip().splitlines()[-2:]
+        track_file.write_text(info + "\n", encoding="utf-8")
+        track = Path(path)
+        dur = duration(track)
+        length = min(length, dur)
+        # Spread clips over 15–85 % of the video: skips intros, outros and most sponsor reads.
+        lo, hi = dur * 0.15, max(dur * 0.85 - length, dur * 0.15)
+        clips = []
+        for s in [lo + (hi - lo) * i / (n - 1) for i in range(n)] if n > 1 else [(dur - length) / 2]:
+            out = out_dir / f"clip-{fmt(s)}.wav"
+            part = out_dir / "part.wav"  # renamed when complete, so a killed run never leaves half a clip
+            subprocess.run([FFMPEG, "-nostdin", "-v", "error", "-y", "-ss", f"{s:.2f}", "-t", f"{length:.2f}",
+                            "-i", str(track), "-ac", "1", "-ar", str(SR), str(part)], check=True)
+            part.replace(out)
+            clips.append(out)
+        track.unlink()
+    source = track_file.read_text(encoding="utf-8").strip() if track_file.exists() else "unknown (clips from an older run)"
+    if "dubbed" in source.lower():
+        sys.exit(f"{vid}: the audio track is a dub ({source}); delete cache/{vid}/audio/ and re-run")
+    return clips, source
 
 
 def main() -> None:
@@ -206,41 +215,40 @@ def main() -> None:
     except ImportError:
         sys.exit("audio dependencies missing: run scripts/setup.sh --audio")
 
-    det = VoiceDetector()
+    det = None
     for vid in args.video_ids or [None]:
-        check(det, vid, args)
+        clips, track = fetch_clips(vid, max(1, args.clips), args.len) if vid else ([args.file], "local file")
+        with slot("score", f"voice {vid or args.file.name}"):  # heavy: takes turns with other workers' scoring
+            det = det or VoiceDetector()
+            check(det, vid, args, clips, track)
 
 
-def check(det, vid, args) -> None:
+def check(det, vid, args, clips, track) -> None:
     import numpy as np
-    clips, track = fetch_clips(vid, max(1, args.clips), args.len) if vid else ([args.file], "local file")
-    if not clips:
-        print(f"{vid}: no audio clips downloaded", file=sys.stderr)
-        return
-    rows, all_logits = [], []
-    for clip in clips:
-        lg = det.logits(load_audio(clip))
-        all_logits.append(lg)
-        p = det.score(lg)
-        rows.append((clip.stem.removeprefix("clip-").replace("-", ":") if vid else clip.name,
-                     lg.size, p, det.verdict(p)))
-    overall = det.score(np.concatenate(all_logits))
-    verdict = det.verdict(overall)
-    # "ai" only when every clip says so. In testing, real synthetic narrators scored ai on every clip, while the one
-    # human false positive (a credited narrator over a music bed) was split across clips (0.40 / 0.97 / 1.00).
-    if verdict == "ai" and any(r[3] != "ai" for r in rows):
-        verdict = "mixed"
-    print(f"{vid or args.file.name}: P(AI voice) {overall:.2f} -> {verdict}   (per clip: {', '.join(f'{r[2]:.2f}' for r in rows)})")
+    first = [det.logits(load_audio(clip)) for clip in clips]
+    overall = det.score(np.concatenate(first))
+    verdict, second, recheck = det.verdict(overall), None, None
+    if overall > RECHECK_ABOVE:
+        second = [det.logits(load_audio(clip, RECHECK_FILTER)) for clip in clips]
+        recheck = det.score(np.concatenate(second))
+        if verdict == "ai" and det.verdict(recheck) != "ai":
+            verdict = "uncertain"
+    rows = [(clip.stem.removeprefix("clip-").replace("-", ":") if vid else clip.name, lg.size, f"{det.score(lg):.2f}",
+             f"{det.score(second[i]):.2f}" if second else "not run") for i, (clip, lg) in enumerate(zip(clips, first))]
+    pass2 = "not run" if recheck is None else f"{recheck:.2f}"
+    print(f"{vid or args.file.name}: P(AI voice) {overall:.2f}, pass 2 {pass2} -> {verdict}   "
+          f"(per clip: {', '.join(r[2] for r in rows)})")
     if vid:
         v = det.head["verdict"]
         lines = [f"# Voice check: {vid}", "",
                  f"Detector: [tropa-voice-mini](https://huggingface.co/{REPO}) (scripts/voice_check.py). "
                  f"Verdict bands: ai ≥ {v['ai']:.2f} (0.5 % false positives on the publisher's human speech), "
-                 f"human ≤ {v['human']:.2f}, uncertain between; mixed = overall ai but not every clip. One signal, not proof.", "",
+                 f"human ≤ {v['human']:.2f}, uncertain between. Pass 2 (lows below 500 Hz removed) runs only when pass 1 is above "
+                 f"{RECHECK_ABOVE}; ai needs both. A failed pass 2 means uncertain, not human. One signal, not proof.", "",
                  f"Audio track: {track}", "",
-                 "| clip start | windows (6 s) | P(AI voice) | verdict |", "|---|---|---|---|"]
-        lines += [f"| {c} | {n} | {p:.2f} | {vd} |" for c, n, p, vd in rows]
-        lines += ["", f"**Overall (top 30 % of all windows): {overall:.2f} → {verdict}**", ""]
+                 "| clip start | windows (6 s) | pass 1: P(AI voice) | pass 2: lows removed |", "|---|---|---|---|"]
+        lines += [f"| {c} | {n} | {p1} | {p2} |" for c, n, p1, p2 in rows]
+        lines += ["", f"**Overall (top 30 % of all windows): pass 1 {overall:.2f}, pass 2 {pass2} → {verdict}**", ""]
         out = ROOT / "cache" / vid / "voice_check.md"
         out.write_text("\n".join(lines), encoding="utf-8")
         print(f"-> {out.relative_to(ROOT)}  (clips in cache/{vid}/audio/)")

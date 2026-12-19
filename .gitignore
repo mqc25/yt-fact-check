@@ -22,6 +22,10 @@ site/
 lws.caddy
 
 # Review data: local-only, never published (fresh clones start from templates/data/ via scripts/setup.sh)
+# (no trailing slash, so that a link named "data" is ignored too)
+/data
+/.copy_id*
+# Where it was kept before data/ existed. Still ignored, so a clone that hasn't re-run setup.sh can't publish it.
 /log.csv
 /channels.md
 /issues.md

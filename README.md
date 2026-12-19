@@ -11,7 +11,7 @@ Every review reads the log of past reviews first, so scoring stays consistent an
 The rubric and the whole workflow are in [AGENTS.md](AGENTS.md). It works with any coding agent that can run
 shell commands and search the web.
 
-This repo holds only the tooling. Your reviews (`log.csv`, `reviews/`, `jobs/`, …) stay local and git-ignored.
+This repo holds only the tooling. Your reviews, scores and calibration notes all stay in one local, git-ignored folder: `data/`.
 
 ## 1. Install
 
@@ -57,9 +57,33 @@ Check your agent's own docs for the current setting names; they change between v
 
 Start your agent in this folder and paste one or more YouTube links. For each video it writes:
 
-- `reviews/<date>_<videoId>.md`: the full report, with claims, sources and scores;
-- `jobs/<videoId>.md`: the worker's hand-off, plus the supervisor's check;
-- a row in `log.csv`, and updates to `channels.md` and `CALIBRATION.md`.
+- `data/reviews/<date>_<videoId>.md`: the full report, with claims, sources and scores;
+- `data/jobs/<videoId>.md`: the worker's hand-off, plus the supervisor's check;
+- a row in `data/log.csv`, and updates to `data/channels.md` and `data/CALIBRATION.md`.
+
+### Moving your reviews to another computer
+
+Everything this workspace has learned is in `data/`: the log, reports, channel records, calibration notes and issues.
+Clone the repo on the other computer, copy your `data/` folder into it, then run `scripts/setup.sh` and
+`.venv/bin/python -I scripts/build_site.py`. Setup only creates files that are missing, so it keeps the ones you copied.
+`data/` isn't on GitHub, so back it up yourself.
+
+### Sharing your reviews between computers
+
+Two or more computers can use one `data/` folder on a network share (SMB or NFS), even at the same time:
+
+1. On the first computer, move `data/` to the share and put a link in its place:
+   `mv data /path/to/share/yt-data && ln -s /path/to/share/yt-data data`
+2. On each other computer, clone the repo, create the same kind of link, then run `scripts/setup.sh`.
+
+Each computer claims a video before reviewing it, and only one at a time may change the shared files. While several are
+reviewing, they also split the YouTube request limit. `.venv/bin/python -I scripts/share.py` shows who holds what.
+
+- Keep every copy on the same version of this repo, so they all score by the same rules.
+- Link only `data/`. Each computer needs its own `.venv/`, and builds its own `site/`: run `scripts/build_site.py` to
+  see reviews made on another one.
+- Don't use a sync app (Dropbox, Syncthing, …) for this: it copies files later, so the locks don't work.
+- Everyone who can write to the share can change your reviews.
 
 ### Viewing the reviews
 
@@ -85,13 +109,15 @@ All are run with `.venv/bin/python -I` (or directly, for the `.sh` files). The a
 |---|---|
 | `scripts/setup.sh` | Create or update `.venv` and the local data files. Re-run after changing `requirements.txt`. |
 | `scripts/doctor.py [--online]` | Check the setup; list the agent capabilities needed. |
+| `scripts/gather.py <url>` | All the evidence at once: returns when the transcript is ready, and runs the next three scripts in the background. `gather.py <id> --wait` collects the results. |
+| `scripts/slots.py` | Show the queue that shares this computer between parallel reviews. Its limits depend on your processor and memory; set `YTR_SLOTS_PAGE`, `YTR_SLOTS_MEDIA` or `YTR_SLOTS_SCORE` to override one. |
 | `scripts/fetch.sh <url>` | Metadata + transcript → `cache/<id>/`. |
 | `scripts/channel.py <id>` | Channel About text, recent uploads, upload cadence → `cache/<id>/channel.md`. |
 | `scripts/frames.py <id> [--n 7 \| --at 1:05,6:10]` | Still frames → `cache/<id>/frames/`. |
 | `scripts/voice_check.py <id> […]` | Optional: scores the narration with an open AI-voice detector → `cache/<id>/voice_check.md`. Needs `scripts/setup.sh --audio` (about 1 GB of PyTorch, plus 1.3 GB of model weights on first use). |
 | `scripts/fetch_source.py <id> <url> [--find REGEX]` | One source as text → `cache/<id>/src/`. Falls back to a Doc export, govinfo, Europe PMC/PMC or the Wayback Machine when a site blocks scripts, and prints the URL to cite. `--links` lists the page's outbound links. |
 | `scripts/check_review.py <id> [--links]` | Mechanical checks on a report: structure, arithmetic, verdict rules, dead links. |
-| `scripts/apply_job.py <id>` | Merge a checked review into `log.csv` and rebuild the site. |
+| `scripts/apply_job.py <id>` | Merge a checked review into `data/log.csv` and rebuild the site. |
 | `scripts/build_site.py` | Rebuild `site/`. |
 | `scripts/serve.py [--lan] [--port N]` | Rebuild and serve `site/` over HTTP. |
 

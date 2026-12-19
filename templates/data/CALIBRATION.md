@@ -62,6 +62,9 @@ These raise the likelihood:
 - `[tooling]` **YouTube's auto-dubbed audio tracks are synthetic** (format note "dubbed-auto"). Many human-narrated channels
   carry 20+ of them. They say nothing about the channel's own voice: `scripts/voice_check.py` scores only the original-language
   track and stops if it gets a dub. Never score audio fetched with `worstaudio`, which picks a dub on such videos.
+- `[tooling]` **Cleaned-up human narration can score as AI** on `voice_check.py` pass 1 (noise removal, missing high frequencies; music
+  alone doesn't do it). Pass 2 catches most of these: real AI voices stay near 1.00 with the lows removed, cleaned-up human voices drop.
+  Check the narrator credit, and score one of the channel's uploads from before about 2022 for comparison.
 
 These lower the likelihood:
 

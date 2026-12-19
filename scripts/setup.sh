@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Create the project's Python environment in .venv/, install requirements.txt into it,
-# and create the local review-data files from templates/data/ if they don't exist yet.
+# and create the local review-data files in data/ from templates/data/ if they don't exist yet.
 # Usage: scripts/setup.sh            (safe to re-run; upgrades to the pinned versions)
 #        scripts/setup.sh --audio    (also installs requirements-audio.txt for scripts/voice_check.py, about 1 GB)
 #
@@ -35,10 +35,28 @@ fi
 # Put the bundled ffmpeg (imageio-ffmpeg) on the venv's PATH as .venv/bin/ffmpeg, for scripts/frames.py.
 ln -sf "$("$PY" -I -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" "$VENV/bin/ffmpeg"
 
-# Review data is local-only (git-ignored). On a fresh clone, start from the empty templates.
-mkdir -p "$ROOT/reviews" "$ROOT/jobs"
+# Review data is local-only (git-ignored) and lives in data/. Older versions kept it in the project root: move it.
+DATA="$ROOT/data"
+if [[ -L "$DATA" && ! -e "$DATA/log.csv" ]]; then
+  # Never start an empty history behind a link: the share may just not be mounted.
+  echo "ERROR: data/ is a link to $(readlink "$DATA"), but there is no log.csv there. Is the share mounted?" >&2
+  echo "To start a new shared history, copy the files from templates/data/ into it first." >&2
+  exit 1
+fi
+mkdir -p "$DATA"
+for f in log.csv channels.md issues.md CALIBRATION.md reviews jobs; do
+  [[ -e "$ROOT/$f" ]] || continue
+  if [[ -e "$DATA/$f" ]]; then
+    echo "WARNING: both $f and data/$f exist. Only data/$f is used; merge or remove the old one." >&2
+  else
+    mv "$ROOT/$f" "$DATA/$f"
+    echo "Moved $f to data/"
+  fi
+done
+# On a fresh clone, start from the empty templates.
+mkdir -p "$DATA/reviews" "$DATA/jobs"
 for f in log.csv channels.md issues.md CALIBRATION.md; do
-  [[ -e "$ROOT/$f" ]] || { cp "$ROOT/templates/data/$f" "$ROOT/$f"; echo "Created $f from templates/data/"; }
+  [[ -e "$DATA/$f" ]] || { cp "$ROOT/templates/data/$f" "$DATA/$f"; echo "Created data/$f from templates/data/"; }
 done
 echo "Ready: $VENV"
 echo "Next: .venv/bin/python -I scripts/doctor.py   (checks the tools and what your agent needs)"

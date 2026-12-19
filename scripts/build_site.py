@@ -1,4 +1,4 @@
-"""Build the static review site into site/ from log.csv, reviews/*.md, channels.md, CALIBRATION.md, AGENTS.md.
+"""Build the static review site into site/ from data/ (log.csv, reviews/*.md, channels.md, CALIBRATION.md) and AGENTS.md.
 
 Usage: .venv/bin/python -I scripts/build_site.py
 Re-run after every review. Everything in site/ is generated; don't edit it by hand.
@@ -14,6 +14,7 @@ from pathlib import Path
 import markdown
 
 ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data"  # all review data: the one folder to copy to carry this project's history elsewhere
 SITE = ROOT / "site"
 ASSETS = Path(__file__).resolve().parent / "site_assets"
 
@@ -72,7 +73,7 @@ def num(v):
 
 
 def load_videos():
-    rows = list(csv.DictReader((ROOT / "log.csv").open(newline="")))
+    rows = list(csv.DictReader((DATA / "log.csv").open(newline="")))
     by_id = defaultdict(list)
     for r in rows:
         by_id[r["video_id"]].append(r)
@@ -88,7 +89,7 @@ def load_videos():
         cur["history"] = hist
         cur["first_reviewed"] = hist[0]["date_reviewed"]
         cur["seq"] = first_row[vid]
-        report = ROOT / cur.get("report", "") if cur.get("report") else None
+        report = DATA / cur.get("report", "") if cur.get("report") else None
         cur["body"], cur["fm"] = "", {}
         if report and report.is_file():
             cur["fm"], cur["body"] = split_frontmatter(report.read_text())
@@ -289,7 +290,7 @@ def build_index(videos) -> str:
 
 def build_channels(videos) -> str:
     notes = {}
-    cm = ROOT / "channels.md"
+    cm = DATA / "channels.md"
     if cm.exists():
         for line in cm.read_text().splitlines():
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
@@ -358,7 +359,7 @@ def main():
     shutil.copytree(ASSETS, SITE / "assets")
     (SITE / "index.html").write_text(build_index(videos))
     (SITE / "channels.html").write_text(build_channels(videos))
-    (SITE / "calibration.html").write_text(build_doc(ROOT / "CALIBRATION.md", "Calibration", "calibration", ids={v["video_id"] for v in videos}))
+    (SITE / "calibration.html").write_text(build_doc(DATA / "CALIBRATION.md", "Calibration", "calibration", ids={v["video_id"] for v in videos}))
     (SITE / "method.html").write_text(build_doc(ROOT / "AGENTS.md", "Method", "method", only_from="## Rubric"))
     for v in videos:
         (SITE / "v" / f"{v['video_id']}.html").write_text(build_video_page(v))

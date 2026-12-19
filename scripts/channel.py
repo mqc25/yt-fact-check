@@ -12,6 +12,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # "python -I" leaves the script's folder out
+from slots import slot  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 VENV_BIN = ROOT / ".venv" / "bin"
 RECENT = 30          # uploads to list
@@ -47,9 +50,10 @@ def main() -> None:
     if not chan_url:
         sys.exit("no channel_url in the video's info.json")
 
-    about = ytdlp_json(chan_url, "--playlist-items", "0")
-    vids = ytdlp_json(f"{chan_url.rstrip('/')}/videos", "--playlist-end", str(RECENT),
-                      "--extractor-args", "youtubetab:approximate_date")
+    with slot("page", f"channel {vid}"):
+        about = ytdlp_json(chan_url, "--playlist-items", "0")
+        vids = ytdlp_json(f"{chan_url.rstrip('/')}/videos", "--playlist-end", str(RECENT),
+                          "--extractor-args", "youtubetab:approximate_date")
     entries = vids.get("entries") or []
 
     now = time.time()

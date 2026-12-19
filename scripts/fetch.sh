@@ -19,7 +19,16 @@ if [[ ! -x "$YTDLP" ]]; then
 fi
 export PATH="$ROOT/.venv/bin:$PATH"   # so yt-dlp finds deno (its JS runtime) in the venv
 
-ID="$("$YTDLP" --get-id "$URL" | head -1)"
+# Wait for a place in the machine-wide queue (scripts/slots.py), then run again inside it.
+if [[ -z "${YTR_IN_SLOT:-}" ]]; then
+  YTR_IN_SLOT=1 exec "$ROOT/.venv/bin/python" -I "$ROOT/scripts/slots.py" run page -- "$ROOT/scripts/fetch.sh" "$@"
+fi
+
+if [[ "$URL" =~ (v=|youtu\.be/|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{11})([^A-Za-z0-9_-]|$) ]]; then
+  ID="${BASH_REMATCH[2]}"
+else
+  ID="$("$YTDLP" --get-id "$URL" | head -1)"
+fi
 OUT="$ROOT/cache/$ID"
 INFO="$OUT/$ID.info.json"
 mkdir -p "$OUT"

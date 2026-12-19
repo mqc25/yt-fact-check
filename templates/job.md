@@ -1,7 +1,7 @@
 ---
 video_id:
 url:
-report: reviews/YYYY-MM-DD_<videoId>.md
+report: reviews/YYYY-MM-DD_<videoId>.md   # relative to data/
 status: submitted        # worker sets "submitted"; supervisor sets "applied" or "returned"
 submitted: YYYY-MM-DD
 ---
@@ -10,7 +10,7 @@ submitted: YYYY-MM-DD
 
 ## Log row
 
-One CSV line matching the `log.csv` header (26 fields, revision 0, rubric v4). Quote fields that contain commas.
+One CSV line matching the `data/log.csv` header (26 fields, revision 0, rubric v4). Quote fields that contain commas.
 
 ```csv
 
