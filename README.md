@@ -67,6 +67,7 @@ from another computer. You need Docker Desktop and Git for Windows.
    If Docker can't find the server by name, pass its address: `-Share //<ip>/<share>/<folder>`.
 
 From Git Bash, the `.venv/bin/...` commands in this repo then work as written: they run inside the container.
+For your own `docker exec` with a path in it (e.g. `-w /d/yt-review`), put `MSYS_NO_PATHCONV=1` in front, or Git Bash rewrites the path.
 
 ## 2. Set up your agent
 

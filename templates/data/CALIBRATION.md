@@ -21,6 +21,8 @@ Contents: 1. Signals by dimension · 2. Precedents · 3. Reference values · 4. 
 - `[seed]` Extraordinary claims ("everything you knew is wrong", a cure, a breakthrough) with no primary source.
 - `[seed]` Claims that trace back only to other YouTubers, podcasts or press releases. Score these ❓, not ✅.
 - `[seed]` A known misconception repeated as fact. Check the topic's misconception list in §4 first.
+- `[seed]` **An input assumed to fall with its output** ("less steel means less ore"). Check the input's own trade data:
+  stockpiling, falling domestic mining and changing grades can push imports up while output falls.
 
 ### Accuracy · precision: where number errors cluster
 - `[seed]` Unit mix-ups: °C vs K, billion vs trillion, per second vs per minute, mass vs molecule count.
@@ -33,6 +35,8 @@ Contents: 1. Signals by dimension · 2. Precedents · 3. Reference values · 4. 
 - `[seed]` Numbers without a denominator, or missing a baseline or comparison group.
 - `[seed]` One anecdote or one case standing in for a trend. Correlation presented as cause.
 - `[seed]` Only one side of a debated question is shown, with no mention that it's debated.
+- `[seed]` **A share compared only with its starting year, leaving out a higher peak in between** ("35% to almost 37%, more
+  dependent than ever before"). Read the whole series, including the video's own chart: the endpoints can be right and the superlative wrong.
 
 ### Accuracy · sourcing: what counts as checkable
 - `[seed]` On-screen citations that are too small or too brief to read count only if the paper can be identified from them.

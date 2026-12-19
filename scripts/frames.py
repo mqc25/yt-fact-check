@@ -7,6 +7,7 @@ Usage:
   .venv/bin/python -I scripts/frames.py <videoId>                 # 7 evenly spaced frames
   .venv/bin/python -I scripts/frames.py <videoId> --n 10          # 10 evenly spaced frames
   .venv/bin/python -I scripts/frames.py <videoId> --at 6:10,8:48  # specific timestamps (m:ss or seconds)
+  .venv/bin/python -I scripts/frames.py <videoId> --sheet         # tile the saved frames, 9 to an image (no download)
 """
 import argparse
 import subprocess
@@ -28,11 +29,33 @@ def to_seconds(t: str) -> float:
     return secs
 
 
+def make_sheets(cache: Path, ffmpeg: str) -> None:
+    """Tile every saved frame, in time order, into cache/<id>/sheets/sheet_NN.jpg (3 x 3, left to right, then down)."""
+    key = lambda p: [int(x) for x in p.stem.split("-")]  # mm-ss or mm-ss-k
+    frames = sorted((cache / "frames").glob("*.jpg"), key=key)
+    if not frames:
+        sys.exit("no saved frames: run frames.py without --sheet first")
+    out = cache / "sheets"
+    out.mkdir(exist_ok=True)
+    for old in out.glob("sheet_*.jpg"):
+        old.unlink()
+    for i in range(0, len(frames), 9):
+        group, sheet = frames[i:i + 9], out / f"sheet_{i // 9 + 1:02d}.jpg"
+        r = subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-f", "image2pipe", "-c:v", "mjpeg", "-i", "-",
+                            "-vf", "scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:-1:-1,tile=3x3",
+                            "-frames:v", "1", "-q:v", "3", str(sheet)],
+                           input=b"".join(p.read_bytes() for p in group), capture_output=True)
+        if r.returncode != 0 or not sheet.exists():
+            sys.exit(f"tiling failed: {r.stderr.decode(errors='replace')[-300:]}")
+        print(f"{sheet.relative_to(ROOT)}: " + " ".join(p.stem for p in group))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("video_id")
     ap.add_argument("--n", type=int, default=7, help="evenly spaced frames (default 7)")
     ap.add_argument("--at", help="comma-separated timestamps, e.g. 1:05,6:10")
+    ap.add_argument("--sheet", action="store_true", help="tile the frames already saved, 9 to an image; no download")
     args = ap.parse_args()
 
     vid = args.video_id
@@ -42,6 +65,9 @@ def main() -> None:
     ffmpeg = str(VENV_BIN / "ffmpeg")
     if not Path(ffmpeg).exists():
         sys.exit("ffmpeg not found in .venv: run scripts/setup.sh")
+    if args.sheet:
+        make_sheets(cache, ffmpeg)
+        return
 
     tmpl = str(cache / "video.%(ext)s")
     # Prefer a plain file (protocol https): the m3u8 streams come in hundreds of pieces and can take minutes.
