@@ -5,6 +5,7 @@
   .venv/bin/python -I scripts/share.py release <videoId> … # give a claim back (apply_job.py does it after a merge)
   .venv/bin/python -I scripts/share.py lock                # before editing log.csv, channels.md, CALIBRATION.md, issues.md
   .venv/bin/python -I scripts/share.py unlock              # when those edits are done
+  .venv/bin/python -I scripts/share.py busy                # exit code 4 if this copy is reviewing or merging
 
 Exit code 4: another copy holds it (the message says which, and for how long). If that copy crashed or was switched
 off, add --take-over: it is refused until the claim is 6 hours old, or the lock 1 hour.
@@ -125,6 +126,15 @@ def holds(name: str) -> bool:
     return (read(LOCKS / name) or {}).get("owner") == me()
 
 
+def busy() -> bool:
+    """Whether this copy is reviewing or merging. Forgotten, stale claims don't count."""
+    for path in LOCKS.glob("[cm]*"):
+        held = read(path)
+        if held and held["owner"] == me() and held["hours"] < STALE_HOURS[kind(path.name)]:
+            return True
+    return False
+
+
 def age(hours: float) -> str:
     return f"{hours * 60:.0f} min" if hours < 2 else f"{hours:.1f} h"
 
@@ -188,7 +198,7 @@ def status() -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", nargs="?", default="status", choices=("status", "claim", "release", "lock", "unlock"))
+    ap.add_argument("action", nargs="?", default="status", choices=("status", "claim", "release", "lock", "unlock", "busy"))
     ap.add_argument("video_ids", nargs="*", metavar="videoId")
     ap.add_argument("--wait", type=float, default=60, metavar="SECONDS", help="lock: how long to wait for another copy")
     ap.add_argument("--take-over", action="store_true", help="take a claim or lock left behind by a copy that is gone")
@@ -198,6 +208,8 @@ def main() -> None:
         ap.error(f"not a video id: {' '.join(bad)}")
     if (args.action in ("claim", "release")) != bool(vids):
         ap.error("claim and release need video ids; the other actions take none")
+    if args.action == "busy":  # for scripts/auto_sync.sh; an unreachable share means no review can be running
+        sys.exit(HELD if busy() else 0)
     check_data()
     if args.action == "status":
         status()

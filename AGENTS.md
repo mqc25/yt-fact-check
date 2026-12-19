@@ -40,6 +40,7 @@ consistent and gets better over time.
 | `cache/` | Raw downloads. Can be deleted and fetched again. |
 | `scripts/build_site.py` + `scripts/site_assets/` | Generates the website into `site/`. With `--watch` it keeps running and rebuilds whenever the data changes, also when another computer changed it. |
 | `scripts/site_service.sh` | `install` / `remove` / `status`: runs that watcher in the background (Linux with systemd), for a web server that serves `site/`. The user's choice: don't install it unasked. |
+| `scripts/auto_sync.sh` | `install` / `remove` / `status` / `now`: pulls new commits from GitHub every 5 minutes (Linux with systemd), never during a review or over uncommitted edits. Installed with `--push`, it also pushes commits, so **a commit on `main` is then published within minutes**: check it for private data first. Also the user's choice. |
 | `scripts/serve.py` | Optional local web server for `site/` (`--lan` for other devices). It's for the user to run: it blocks until stopped, so an agent should only start it in the background when asked. |
 | `site/` | **Generated**. Never edit by hand. Open `site/index.html` directly, or serve it with `scripts/serve.py` or any static web server. |
 

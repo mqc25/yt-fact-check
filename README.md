@@ -125,6 +125,17 @@ reviewing, they also split the YouTube request limit. `.venv/bin/python -I scrip
 - Don't use a sync app (Dropbox, Syncthing, …) for this: it copies files later, so the locks don't work.
 - Everyone who can write to the share can change your reviews.
 
+### Keeping this copy up to date
+
+`git pull && scripts/setup.sh` updates the scripts and rules. To have it done for you, run `scripts/auto_sync.sh install`
+once (Linux with systemd, no sudo): it checks GitHub every 5 minutes while you are logged in. It pulls new
+commits, but waits while a review is running or you have uncommitted edits. `scripts/auto_sync.sh status` shows what it did,
+and `scripts/auto_sync.sh remove` stops it.
+
+With `install --push` it also pushes your own commits to `main`, 5 minutes after the newest one. It refuses commits that
+contain review data, reviewed video ids, your home folder path or an email address that isn't in the public history yet.
+If both sides have new commits, it leaves the merge to you.
+
 ### Viewing the reviews
 
 The reviews are also built into a small website in `site/`. Pick one of these ways to open it:
