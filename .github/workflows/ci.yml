@@ -1,0 +1,38 @@
+# Checks the critical parts on every pull request and every push to main. It never contacts YouTube (cloud machines are
+# often blocked there) and never sees review data. Run the same tests locally: .venv/bin/python -I scripts/selftest.py
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: No review data or local files in the repo
+        run: |
+          if git ls-files | grep -E '^(data|reviews|jobs|cache|site|\.secrets|\.models|\.venv)(/|$)|^(log\.csv|channels\.md|issues\.md|CALIBRATION\.md|lws\.caddy|\.copy_id.*)$|^docker/\.env$'; then
+            echo "::error::The files above are private or generated. Remove them from the commit."
+            exit 1
+          fi
+      - name: Scripts have no syntax errors
+        run: |
+          python -m compileall -q scripts
+          for f in scripts/*.sh docker/*.sh; do bash -n "$f"; done
+      - name: A fresh install works
+        run: |
+          scripts/setup.sh
+          .venv/bin/python -I scripts/doctor.py
+      - name: Scoring, merging, locks, site and source reader
+        run: .venv/bin/python -I scripts/selftest.py
