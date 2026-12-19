@@ -1,0 +1,7 @@
+# Optional: the synthetic-voice check (scripts/voice_check.py) on an NVIDIA GPU. Use this instead of requirements-audio.txt.
+# Install into .venv with: scripts/setup.sh --audio-gpu   (several GB; needs an NVIDIA driver that supports CUDA 13.2)
+# Keep the versions in step with requirements-audio.txt, so that every computer scores alike.
+--extra-index-url https://download.pytorch.org/whl/cu132
+torch==2.16.0+cu132        # runs the detector models
+transformers==5.27.1       # loads the Hugging Face audio classifiers
+numpy==2.5.5               # audio arrays

@@ -7,7 +7,9 @@ cache/<id>/audio/ and runs them through an open-weights AI-voice detector. Write
   .venv/bin/python -I scripts/voice_check.py <videoId> --clips 5 --len 20
   .venv/bin/python -I scripts/voice_check.py --file some.wav            # any local audio file
 
-Needs the optional audio dependencies (scripts/setup.sh --audio). The weights (1.3 GB) download once into .models/.
+Needs the optional audio dependencies (scripts/setup.sh --audio, or --audio-gpu for an NVIDIA GPU). The weights
+(1.3 GB) download once into .models/. It uses the GPU when PyTorch finds one, and goes on with the processor if the
+GPU fails (for example, out of memory). YTR_DEVICE=cpu or YTR_DEVICE=cuda forces one.
 
 Model: tropa-voice-mini, https://huggingface.co/wasitaigeneratedcom/ai-voice-detector-small (Apache-2.0).
 The model code below is re-implemented from that repo's detector.py, so no downloaded code is ever run; only
@@ -94,6 +96,16 @@ def build_model(cfg: dict):
     return Detector()
 
 
+def pick_device() -> str:
+    import torch
+    wanted = os.environ.get("YTR_DEVICE", "")
+    if wanted not in ("", "cpu", "cuda"):
+        sys.exit(f"YTR_DEVICE must be cpu or cuda, not {wanted!r}")
+    if wanted == "cuda" and not torch.cuda.is_available():
+        sys.exit("YTR_DEVICE=cuda, but PyTorch finds no GPU: see README.md, \"Voice check on an NVIDIA GPU\"")
+    return wanted or ("cuda" if torch.cuda.is_available() else "cpu")
+
+
 class VoiceDetector:
     def __init__(self):
         import torch
@@ -107,8 +119,26 @@ class VoiceDetector:
         self.model.load_state_dict(load_file(get("model.safetensors")))
         self.model.eval()
         torch.set_num_threads(score_threads())
+        self.device = "cpu"
+        if pick_device() == "cuda":
+            try:
+                self.model.to("cuda")
+                self.device = "cuda"
+            except RuntimeError as e:
+                self.leave_gpu(e)
         self.win = int(self.head["window_seconds"] * SR)
         self.hop = int(self.head["hop_seconds"] * SR)
+
+    def leave_gpu(self, why: Exception) -> None:
+        import torch
+        print(f"GPU failed ({str(why).splitlines()[0][:150]}); using the processor instead", file=sys.stderr)
+        self.model.to("cpu")
+        self.device = "cpu"
+        torch.cuda.empty_cache()
+
+    def device_name(self) -> str:
+        import torch
+        return torch.cuda.get_device_name() if self.device == "cuda" else "processor"
 
     def prob(self, logit: float) -> float:
         c = self.head["calibration"]
@@ -125,11 +155,18 @@ class VoiceDetector:
             if starts[-1] != x.size - self.win:
                 starts.append(x.size - self.win)
             w = np.stack([x[s:s + self.win] for s in starts])
-        out = []
-        with torch.inference_mode():
-            for i in range(0, len(w), 8):
-                out.append(self.model(torch.from_numpy(w[i:i + 8])).float())
-        return torch.cat(out).numpy()
+        def run():
+            with torch.inference_mode():
+                return torch.cat([self.model(torch.from_numpy(w[i:i + 8]).to(self.device)).float().cpu()
+                                  for i in range(0, len(w), 8)]).numpy()
+
+        try:
+            return run()
+        except RuntimeError as e:  # includes running out of GPU memory
+            if self.device == "cpu":
+                raise
+            self.leave_gpu(e)
+        return run()
 
     def score(self, logits) -> float:
         """Calibrated P(AI): the mean of the top 30 % window logits (the publisher's aggregation)."""
@@ -213,7 +250,7 @@ def main() -> None:
         import torch  # noqa: F401
         import transformers  # noqa: F401
     except ImportError:
-        sys.exit("audio dependencies missing: run scripts/setup.sh --audio")
+        sys.exit("audio dependencies missing: run scripts/setup.sh --audio (or --audio-gpu)")
 
     det = None
     for vid in args.video_ids or [None]:
@@ -245,7 +282,7 @@ def check(det, vid, args, clips, track) -> None:
                  f"Verdict bands: ai ≥ {v['ai']:.2f} (0.5 % false positives on the publisher's human speech), "
                  f"human ≤ {v['human']:.2f}, uncertain between. Pass 2 (lows below 500 Hz removed) runs only when pass 1 is above "
                  f"{RECHECK_ABOVE}; ai needs both. A failed pass 2 means uncertain, not human. One signal, not proof.", "",
-                 f"Audio track: {track}", "",
+                 f"Audio track: {track}", "", f"Scored on: {det.device_name()}", "",
                  "| clip start | windows (6 s) | pass 1: P(AI voice) | pass 2: lows removed |", "|---|---|---|---|"]
         lines += [f"| {c} | {n} | {p1} | {p2} |" for c, n, p1, p2 in rows]
         lines += ["", f"**Overall (top 30 % of all windows): pass 1 {overall:.2f}, pass 2 {pass2} → {verdict}**", ""]

@@ -18,6 +18,9 @@ site/
 # Local secrets (GitHub token for publishing). Never commit.
 .secrets/
 
+# This PC's Docker settings (whether to use the GPU)
+/docker/.env
+
 # Machine-specific local web-server config (absolute paths)
 lws.caddy
 

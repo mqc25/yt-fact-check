@@ -1,5 +1,6 @@
 # Optional: the synthetic-voice check (scripts/voice_check.py). About 1 GB installed; the model weights (1.3 GB) download on first use.
 # Install into .venv with: scripts/setup.sh --audio   (CPU-only PyTorch; no GPU needed)
+# For an NVIDIA GPU, use requirements-audio-gpu.txt instead. Keep the versions in the two files in step.
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch==2.16.0+cpu          # runs the detector models
 transformers==5.27.1       # loads the Hugging Face audio classifiers

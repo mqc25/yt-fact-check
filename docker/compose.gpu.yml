@@ -1,0 +1,5 @@
+# Added to compose.yml on a PC with an NVIDIA GPU, by this line in docker/.env:
+#   COMPOSE_FILE=compose.yml;compose.gpu.yml
+services:
+  tools:
+    gpus: all

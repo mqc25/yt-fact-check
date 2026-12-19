@@ -62,9 +62,10 @@ def main() -> None:
             report(bool(v), f"{label} ({why})", v[:60] or "missing: run scripts/setup.sh")
         r = run([str(py), "-I", "-c", "import markdown; print(markdown.__version__)"])
         report(r.returncode == 0, "Markdown (site builder)", r.stdout.strip() or "missing: run scripts/setup.sh")
-        r = run([str(py), "-I", "-c", "import torch, transformers; print(torch.__version__, transformers.__version__)"])
+        r = run([str(py), "-I", "-c", "import torch, transformers as t; print(torch.__version__, t.__version__, "
+                 "'on ' + torch.cuda.get_device_name() if torch.cuda.is_available() else 'on the processor')"])
         report(r.returncode == 0, "torch + transformers (scripts/voice_check.py)",
-               r.stdout.strip() or "not installed (optional: scripts/setup.sh --audio)", required=False)
+               r.stdout.strip() or "not installed (optional: scripts/setup.sh --audio or --audio-gpu)", required=False)
 
     print("Review data in data/ (git-ignored; created by scripts/setup.sh)")
     for name in ("log.csv", "channels.md", "issues.md", "CALIBRATION.md", "reviews", "jobs"):

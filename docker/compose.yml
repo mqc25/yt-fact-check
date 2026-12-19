@@ -1,0 +1,35 @@
+# The container that runs this repo's scripts on a Windows PC whose data/ is on a network share.
+# First time: docker/connect-share.ps1 (creates both volumes). After that it starts with Docker Desktop.
+name: yt-review
+services:
+  tools:
+    build: .
+    image: yt-review-tools:local
+    container_name: yt-review-tools
+    hostname: ${COMPUTERNAME:-windows-pc}   # shown to the other computer by scripts/share.py; must stay the same
+    init: true                              # cleans up the background steps of scripts/gather.py
+    restart: unless-stopped
+    working_dir: /d/yt-review
+    environment:
+      TZ: America/Los_Angeles
+      SITE_URL: file:///D:/yt-review/site   # so apply_job.py prints links that open in Windows
+    volumes:
+      # Same path as in Git Bash, so paths mean the same thing on both sides.
+      - type: bind
+        source: ..
+        target: /d/yt-review
+      - type: volume                        # the Linux .venv; hides the Windows one, which only holds docker/shim.sh
+        source: venv
+        target: /d/yt-review/.venv
+      - type: volume                        # where the Windows link data -> Z:\yt-data points, seen from in here
+        source: data
+        target: /mnt/host/z/yt-data
+      - type: tmpfs                         # keeps the GitHub token out of the container
+        target: /d/yt-review/.secrets
+volumes:
+  venv:
+    external: true
+    name: yt-review-venv
+  data:
+    external: true
+    name: yt-review-data

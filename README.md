@@ -15,7 +15,7 @@ This repo holds only the tooling. Your reviews, scores and calibration notes all
 
 ## 1. Install
 
-You need **Linux or macOS** (on Windows, use WSL), **Python 3.10+**, `bash`, `curl` and `git`.
+You need **Linux or macOS** (on Windows, use WSL or [Docker](#windows-with-docker)), **Python 3.10+**, `bash`, `curl` and `git`.
 You don't need sudo, pip or ffmpeg: setup installs everything into `.venv/` inside the folder.
 
 ```bash
@@ -27,7 +27,46 @@ scripts/setup.sh
 
 `setup.sh` installs the pinned tools (yt-dlp, its deno JS runtime, a bundled ffmpeg, Markdown) and creates
 the empty local data files. `doctor.py` checks it all and tests that YouTube can be read.
-For the optional synthetic-voice check, run `scripts/setup.sh --audio` (CPU-only PyTorch, about 1 GB).
+For the optional synthetic-voice check, run `scripts/setup.sh --audio` (CPU-only PyTorch, about 1 GB), or use a GPU:
+
+### Voice check on an NVIDIA GPU
+
+The voice check also runs on an NVIDIA GPU, which is much faster and leaves the processor free. Measured on an RTX 5070 Ti that was
+also busy with other work: 4 s to score five videos, against 100 s on 8 processor threads (plus about 8 s to load the model either
+way). Each scoring needs about 2.1 GB of GPU memory. All five verdicts were the same and the scores matched to within 0.0002, so
+computers with and without a GPU can share one `data/` folder.
+
+1. You need an NVIDIA driver that supports CUDA 13.2 or newer: see "CUDA" at the top right of what `nvidia-smi` prints.
+   You don't need to install CUDA itself. In WSL, install the driver in Windows only.
+2. Install the GPU packages (several GB) instead of `--audio`:
+   `scripts/setup.sh --audio-gpu`
+3. Check it: `.venv/bin/python -I scripts/doctor.py` should name your GPU on the `torch + transformers` line.
+
+There is nothing else to switch on: `scripts/voice_check.py` uses the GPU when it finds one, writes what it used into
+`cache/<id>/voice_check.md`, and goes on with the processor if the GPU fails or is out of memory. Put `YTR_DEVICE=cpu` before a
+command to leave the GPU alone, or `YTR_DEVICE=cuda` to stop with an error when no GPU is found. To go back, run `scripts/setup.sh --audio`.
+
+On Windows with Docker, do this instead, in PowerShell from the repo folder (after the setup below, and while no review is running, because step 1 restarts the container):
+
+1. Let the container use the GPU:
+   `Set-Content docker\.env 'COMPOSE_FILE=compose.yml;compose.gpu.yml'`
+   then `cd docker; docker compose up -d; cd ..`
+2. `docker exec yt-review-tools nvidia-smi` should show your GPU.
+3. `docker exec yt-review-tools bash scripts/setup.sh --audio-gpu`
+4. `docker exec yt-review-tools .venv/bin/python -I scripts/doctor.py`
+
+### Windows with Docker
+
+This runs the scripts in a Linux container, for a Windows PC whose `data/` is [shared](#sharing-your-reviews-between-computers)
+from another computer. You need Docker Desktop and Git for Windows.
+
+1. Clone the repo to `D:\yt-review`, and connect the share as a network drive. For another folder, drive or time zone, change
+   the paths in `docker/compose.yml`, and pass `-Target` to the script in step 2.
+2. `powershell -ExecutionPolicy Bypass -File docker\connect-share.ps1`
+   It asks for the share's login, which Docker keeps unencrypted on this PC, and for administrator approval to create the `data` link.
+   If Docker can't find the server by name, pass its address: `-Share //<ip>/<share>/<folder>`.
+
+From Git Bash, the `.venv/bin/...` commands in this repo then work as written: they run inside the container.
 
 ## 2. Set up your agent
 
@@ -119,7 +158,7 @@ All are run with `.venv/bin/python -I` (or directly, for the `.sh` files). The a
 | `scripts/fetch.sh <url>` | Metadata + transcript → `cache/<id>/`. |
 | `scripts/channel.py <id>` | Channel About text, recent uploads, upload cadence → `cache/<id>/channel.md`. |
 | `scripts/frames.py <id> [--n 7 \| --at 1:05,6:10]` | Still frames → `cache/<id>/frames/`. |
-| `scripts/voice_check.py <id> […]` | Optional: scores the narration with an open AI-voice detector → `cache/<id>/voice_check.md`. Needs `scripts/setup.sh --audio` (about 1 GB of PyTorch, plus 1.3 GB of model weights on first use). |
+| `scripts/voice_check.py <id> […]` | Optional: scores the narration with an open AI-voice detector → `cache/<id>/voice_check.md`. Needs `scripts/setup.sh --audio` (about 1 GB of PyTorch, plus 1.3 GB of model weights on first use), or `--audio-gpu` for an NVIDIA GPU. |
 | `scripts/fetch_source.py <id> <url> [--find REGEX]` | One source as text → `cache/<id>/src/`. Falls back to a Doc export, govinfo, Europe PMC/PMC or the Wayback Machine when a site blocks scripts, and prints the URL to cite. `--links` lists the page's outbound links. |
 | `scripts/check_review.py <id> [--links]` | Mechanical checks on a report: structure, arithmetic, verdict rules, dead links. |
 | `scripts/apply_job.py <id>` | Merge a checked review into `data/log.csv` and rebuild the site. |

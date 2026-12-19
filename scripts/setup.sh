@@ -3,6 +3,7 @@
 # and create the local review-data files in data/ from templates/data/ if they don't exist yet.
 # Usage: scripts/setup.sh            (safe to re-run; upgrades to the pinned versions)
 #        scripts/setup.sh --audio    (also installs requirements-audio.txt for scripts/voice_check.py, about 1 GB)
+#        scripts/setup.sh --audio-gpu    (the same, but with PyTorch for an NVIDIA GPU: several GB)
 #
 # Works without the system python3-venv / python3-pip packages: the venv is created
 # --without-pip and pip is bootstrapped from the official get-pip.py.
@@ -30,6 +31,8 @@ fi
 "$PY" -m pip install --quiet --upgrade -r "$ROOT/requirements.txt"
 if [[ "${1:-}" == "--audio" ]]; then
   "$PY" -m pip install --quiet --upgrade -r "$ROOT/requirements-audio.txt"
+elif [[ "${1:-}" == "--audio-gpu" ]]; then
+  "$PY" -m pip install --quiet --upgrade -r "$ROOT/requirements-audio-gpu.txt"
 fi
 
 # Put the bundled ffmpeg (imageio-ffmpeg) on the venv's PATH as .venv/bin/ffmpeg, for scripts/frames.py.
