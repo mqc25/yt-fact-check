@@ -37,7 +37,8 @@ consistent and gets better over time.
 | `scripts/apply_job.py` | Supervisor only: re-checks a job, appends its log row, marks it applied, rebuilds the site. |
 | `requirements.txt` + `scripts/setup.sh` | Pinned Python dependencies (yt-dlp, deno, Markdown, a bundled ffmpeg) and the script that installs them into `.venv/`. `requirements-audio.txt` (CPU PyTorch, transformers) is the optional extra for `voice_check.py`, installed with `scripts/setup.sh --audio`; its model weights go to `.models/` (git-ignored). |
 | `cache/` | Raw downloads. Can be deleted and fetched again. |
-| `scripts/build_site.py` + `scripts/site_assets/` | Generates the website into `site/`. |
+| `scripts/build_site.py` + `scripts/site_assets/` | Generates the website into `site/`. With `--watch` it keeps running and rebuilds whenever the data changes, also when another computer changed it. |
+| `scripts/site_service.sh` | `install` / `remove` / `status`: runs that watcher in the background (Linux with systemd), for a web server that serves `site/`. The user's choice: don't install it unasked. |
 | `scripts/serve.py` | Optional local web server for `site/` (`--lan` for other devices). It's for the user to run: it blocks until stopped, so an agent should only start it in the background when asked. |
 | `site/` | **Generated**. Never edit by hand. Open `site/index.html` directly, or serve it with `scripts/serve.py` or any static web server. |
 

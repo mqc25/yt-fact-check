@@ -3,6 +3,23 @@
   const dataEl = document.getElementById("data");
   if (dataEl) initIndex(JSON.parse(dataEl.textContent));
   decorateReport();
+  if (location.protocol.startsWith("http")) {
+    setInterval(refresh, 15000);
+    document.addEventListener("visibilitychange", refresh);
+  }
+
+  // Reload an open page when the server has a newer one (the site is rebuilt when the review data changes).
+  async function refresh() {
+    if (document.hidden || /^(INPUT|SELECT)$/.test(document.activeElement?.tagName)) return;
+    try {
+      const r = await fetch(location.pathname, { method: "HEAD", cache: "no-store" });
+      const newest = r.ok && r.headers.get("Last-Modified");
+      if (!newest || new Date(newest) <= new Date(document.lastModified)) return;
+      if (sessionStorage.getItem("reloaded") === location.pathname + newest) return; // once per version
+      sessionStorage.setItem("reloaded", location.pathname + newest);
+      location.reload();
+    } catch { /* server unreachable: try again next time */ }
+  }
 
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

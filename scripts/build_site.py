@@ -1,13 +1,19 @@
 """Build the static review site into site/ from data/ (log.csv, reviews/*.md, channels.md, CALIBRATION.md) and AGENTS.md.
 
-Usage: .venv/bin/python -I scripts/build_site.py
-Re-run after every review. Everything in site/ is generated; don't edit it by hand.
+  .venv/bin/python -I scripts/build_site.py            # build once, e.g. after a review
+  .venv/bin/python -I scripts/build_site.py --watch    # keep running, and rebuild whenever the data changes
+
+--watch also sees changes that another computer makes to a shared data/ folder. scripts/serve.py includes it;
+scripts/site_service.sh runs it in the background. Everything in site/ is generated; don't edit it by hand.
 """
 import csv
+import fcntl
 import html
 import json
 import re
-import shutil
+import subprocess
+import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -124,7 +130,7 @@ def page(title: str, body: str, active: str, depth: int = 0) -> str:
 <a class="brand" href="{up}index.html"><span class="dot"></span>Fact-Check Log</a>
 <nav>{nav}</nav></div></header>
 <main class="wrap">{body}</main>
-<footer class="wrap foot">Generated from <code>log.csv</code> and <code>reviews/</code>. Re-run <code>scripts/build_site.py</code> after each review.</footer>
+<footer class="wrap foot">Generated from <code>data/</code> by <code>scripts/build_site.py</code>.</footer>
 <script src="{up}assets/app.js"></script>
 </body></html>"""
 
@@ -351,19 +357,77 @@ def build_doc(path: Path, title: str, key: str, only_from: str | None = None, id
     return page(title, f'<article class="report doc">{link_videos(md(text), set(ids))}</article>', key)
 
 
-def main():
+def build() -> None:
+    """Make every page in memory first, then replace only the files that changed. So a failed build leaves the old
+    site as it was, and someone reading it never meets a half-built one."""
     videos = load_videos()
-    if SITE.exists():
-        shutil.rmtree(SITE)
-    (SITE / "v").mkdir(parents=True)
-    shutil.copytree(ASSETS, SITE / "assets")
-    (SITE / "index.html").write_text(build_index(videos))
-    (SITE / "channels.html").write_text(build_channels(videos))
-    (SITE / "calibration.html").write_text(build_doc(DATA / "CALIBRATION.md", "Calibration", "calibration", ids={v["video_id"] for v in videos}))
-    (SITE / "method.html").write_text(build_doc(ROOT / "AGENTS.md", "Method", "method", only_from="## Rubric"))
-    for v in videos:
-        (SITE / "v" / f"{v['video_id']}.html").write_text(build_video_page(v))
+    files = {f"assets/{p.name}": p.read_bytes() for p in ASSETS.iterdir() if p.is_file()}
+    pages = {
+        "index.html": build_index(videos),
+        "channels.html": build_channels(videos),
+        "calibration.html": build_doc(DATA / "CALIBRATION.md", "Calibration", "calibration", ids={v["video_id"] for v in videos}),
+        "method.html": build_doc(ROOT / "AGENTS.md", "Method", "method", only_from="## Rubric"),
+        **{f"v/{v['video_id']}.html": build_video_page(v) for v in videos},
+    }
+    files.update({name: text.encode() for name, text in pages.items()})
+    for name, content in files.items():
+        path = SITE / name
+        if path.is_file() and path.read_bytes() == content:
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.tmp")
+        tmp.write_bytes(content)
+        tmp.replace(path)
+    for path in [p for p in SITE.rglob("*") if p.is_file() and p.relative_to(SITE).as_posix() not in files]:
+        path.unlink()
     print(f"Built {len(videos)} video page(s) into {SITE}")
+
+
+def snapshot() -> dict | None:
+    """When each file the site is made from last changed. None if the data can't be read, e.g. a share that is offline."""
+    try:
+        (DATA / "log.csv").stat()
+        paths = [DATA / "log.csv", DATA / "channels.md", DATA / "CALIBRATION.md", *(DATA / "reviews").glob("*.md"),
+                 ROOT / "AGENTS.md", Path(__file__), *ASSETS.iterdir()]
+        return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in paths if p.exists()}
+    except OSError:
+        return None
+
+
+def watch(every: float = 2) -> None:
+    """Rebuild whenever the data changes. It polls, because change notifications don't cross a network share."""
+    built = failed = last = None
+    retry_at, offline = 0.0, False
+    while True:
+        now = snapshot()
+        if (now is None) != offline:
+            offline = now is None
+            print("data/ can't be read (is the share mounted?): keeping the site as it is" if offline else
+                  "data/ is back", flush=True)
+        # Wait until nothing changed between two looks, so a file isn't read while it is being written.
+        if now and now != built and now == last and (now != failed or time.monotonic() >= retry_at):
+            r = subprocess.run([sys.executable, "-I", __file__], capture_output=True, text=True)  # newest code
+            print(time.strftime("%H:%M:%S ") + (r.stdout.strip() if r.returncode == 0 else
+                  f"build failed, trying again in 30 s: {(r.stderr.strip().splitlines() or ['?'])[-1]}"), flush=True)
+            built, failed = (now, None) if r.returncode == 0 else (None, now)
+            retry_at = time.monotonic() + 30
+        last = now
+        time.sleep(every)
+
+
+def main():
+    if sys.argv[1:] == ["--watch"]:
+        try:
+            watch()
+        except KeyboardInterrupt:
+            pass
+    elif len(sys.argv) > 1:
+        sys.exit(__doc__)
+    else:
+        SITE.mkdir(exist_ok=True)
+        with open(ROOT / ".site.lock", "w") as lock:  # one build at a time: the watcher and apply_job.py may coincide
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            build()
 
 
 if __name__ == "__main__":

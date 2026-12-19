@@ -5,7 +5,7 @@ Usage:
   .venv/bin/python -I scripts/serve.py --lan        # also reachable from phones/computers on your network
   .venv/bin/python -I scripts/serve.py --port 8080 --no-build
 
-Rebuilds site/ first (unless --no-build). While it runs, it writes the site's address to .site_url
+Builds site/ first and rebuilds it whenever the data changes (unless --no-build). While it runs, it writes the site's address to .site_url
 (git-ignored), so scripts/apply_job.py prints links that point at this server. Stop it with Ctrl+C.
 You don't need this to read the reviews: opening site/index.html as a file works too.
 """
@@ -16,7 +16,11 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # "python -I" leaves the script's folder out
+from build_site import watch  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site"
@@ -45,7 +49,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8000, help="first port to try (default 8000)")
     ap.add_argument("--lan", action="store_true", help="listen on all interfaces, for other devices on your network")
-    ap.add_argument("--no-build", action="store_true", help="serve site/ as it is, without rebuilding")
+    ap.add_argument("--no-build", action="store_true", help="serve site/ as it is, and never rebuild it")
     args = ap.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # show the address at once, even when output goes to a file
 
@@ -73,6 +77,8 @@ def main() -> None:
     print(f"Serving {SITE.relative_to(ROOT)}/ at {url}/" + ("  (reachable from your local network)" if args.lan else ""))
     if args.lan:
         print("Anyone on this network can read the reviews. If other devices can't connect, allow the port in your firewall.")
+    if not args.no_build:
+        threading.Thread(target=watch, daemon=True).start()
     print("Ctrl+C to stop.")
     try:
         server.serve_forever()

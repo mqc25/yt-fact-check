@@ -80,8 +80,8 @@ Each computer claims a video before reviewing it, and only one at a time may cha
 reviewing, they also split the YouTube request limit. `.venv/bin/python -I scripts/share.py` shows who holds what.
 
 - Keep every copy on the same version of this repo, so they all score by the same rules.
-- Link only `data/`. Each computer needs its own `.venv/`, and builds its own `site/`: run `scripts/build_site.py` to
-  see reviews made on another one.
+- Link only `data/`. Each computer needs its own `.venv/`, and builds its own `site/` (see "Viewing the reviews"
+  for keeping it up to date automatically).
 - Don't use a sync app (Dropbox, Syncthing, …) for this: it copies files later, so the locks don't work.
 - Everyone who can write to the share can change your reviews.
 
@@ -96,10 +96,15 @@ The reviews are also built into a small website in `site/`. Pick one of these wa
 | **Local web server, whole network** (phones, other computers) | `.venv/bin/python -I scripts/serve.py --lan` | the `http://<your-ip>:8000/` address it prints |
 | **Your own web server** | serve the `site/` folder with it, and set `SITE_URL=<its address>` | your address |
 
-`serve.py` rebuilds the site, then serves it using only Python's standard library; stop it with Ctrl+C.
+`serve.py` builds the site and keeps it up to date while it runs, using only Python's standard library; stop it with Ctrl+C.
 It uses the next free port if 8000 is taken (`--port` picks another). While it runs, the review links that
 the agent prints point to it. `--lan` makes the reviews readable by anyone on your network; if other
 devices can't connect, allow the port in your firewall.
+
+**With your own web server**, run `scripts/site_service.sh install` once (Linux with systemd, no sudo). A background service
+then rebuilds `site/` a few seconds after the data changes, also when another computer sharing `data/` changed it. It runs
+while you are logged in; `scripts/site_service.sh remove` stops it. On other systems, keep
+`.venv/bin/python -I scripts/build_site.py --watch` running instead. Open pages reload themselves within about 15 seconds.
 
 ## Scripts
 

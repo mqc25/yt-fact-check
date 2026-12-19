@@ -35,3 +35,4 @@ lws.caddy
 
 # Address of a running scripts/serve.py (written while it runs)
 /.site_url
+/.site.lock
