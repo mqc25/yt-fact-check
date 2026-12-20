@@ -219,7 +219,7 @@ disposable, and a delete command can be blocked by a safety check.
    to `cache/<id>/src/` (reused on re-runs), and when a site blocks scripts it falls back to a fair copy of the same
    document: a Google Doc's text export, govinfo.gov for the Federal Register, Europe PMC / PMC for papers (full
    text, else the abstract, which it flags), then the Wayback Machine. **Cite the URL it prints** (the copy actually
-   read). `--find` prints each match in context, which is the quickest way to confirm a figure is on the cited page.
+   read). `--find` prints the first 5 matches in context (`--max 20` for more), the quickest way to confirm a figure is on the cited page.
    It flags scanned PDFs (render pages with the `pdftoppm` command it prints, then view them) and short landing
    pages that link to the real PDF. It never tries to defeat a bot wall; if every route fails, use the Browser
    fallback or another source. Other known copies are in `data/CALIBRATION.md` §7 (e.g. IEA reports as

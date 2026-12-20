@@ -2,7 +2,7 @@
 """Fetch a source page as text, falling back to fair copies when the site blocks scripts.
 
 Usage:
-  .venv/bin/python -I scripts/fetch_source.py <videoId> <url> [--name NAME] [--find REGEX ...] [--links] [--refresh]
+  .venv/bin/python -I scripts/fetch_source.py <videoId> <url> [--name NAME] [--find REGEX ...] [--max N] [--links] [--refresh]
 
 Routes, in order (it stops at the first one that returns real text):
   1. a direct fetch (a page counts as blocked on HTTP 401/403/429/503, a bot-wall page, or a redirect to one);
@@ -17,11 +17,14 @@ If every route fails, open the page in a browser (see AGENTS.md, Browser fallbac
 
 Writes cache/<videoId>/src/<name>.txt with a header that says which copy was read and which URL to cite
 (PDFs are also kept as .pdf; Word .docx files are read as text). A cached file is reused unless --refresh is given, so --find can be re-run
-without fetching again. --find prints each match with context, using Python re (case-insensitive).
+without fetching again. --find prints the first 5 matches (--max N for more) with context, using Python re (case-insensitive).
+A slow site can't hold it up: each request is abandoned after 60 s, and all routes together after 105 s
+(a PDF that arrives at the last moment still gets 10 s to be converted).
 For HTML pages the outbound links (in page order, with their text) go to <name>.links.txt: a footnoted
 script or citations page keeps its source URLs there. --links prints that file.
 """
 import gzip
+import http.client
 import http.cookiejar
 import html
 import io
@@ -30,15 +33,22 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 UA = "Mozilla/5.0 (compatible; fact-check source fetcher)"
-TIMEOUT = 30
+TIMEOUT = 30  # seconds without any data
+REQUEST_LIMIT = 60  # seconds for one request, from name lookup to last byte
+RUN_LIMIT = 105  # seconds for all routes together: below the 2-minute limit many agents put on a command
+DEADLINE = float("inf")  # set by main()
+PDF_MIN = 10  # seconds a PDF conversion always gets, even when RUN_LIMIT is nearly used up
 MAX_BYTES = 30 * 1024 * 1024
 MIN_TEXT = 800  # an HTML page with less readable text than this is treated as a shell, not an article
 BOT_WALL = re.compile(
@@ -93,7 +103,34 @@ def iri_to_uri(url: str) -> str:
 
 
 def http_get(url: str, accept: str = "*/*", referer: str = ""):
-    """Return (final_url, content_type, bytes). Raises Blocked or OSError."""
+    """Return (final_url, content_type, bytes). Raises Blocked or OSError.
+
+    The request runs in a thread, so the time limit covers all of it: name lookup, connecting, headers, redirects and
+    body. A socket timeout alone never ends a site that keeps sending a few bytes. An abandoned thread ends with the script.
+    """
+    limit = min(REQUEST_LIMIT, DEADLINE - time.monotonic())
+    if limit <= 0:
+        raise OSError("time limit reached")
+    result, error = [], []
+
+    def work():
+        try:
+            result.append(request(url, accept, referer))
+        except BaseException as e:  # handed to the caller below
+            error.append(e)
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(limit)
+    if error:
+        raise error[0]
+    if not result:
+        raise OSError(f"time limit reached after {limit:.0f} s")
+    return result[0]
+
+
+def request(url: str, accept: str, referer: str):
+    """One request without an overall time limit: call http_get instead."""
     url = iri_to_uri(url)
     headers = {"User-Agent": UA, "Accept": accept, "Accept-Encoding": "gzip"}
     if referer:
@@ -103,7 +140,9 @@ def http_get(url: str, accept: str = "*/*", referer: str = ""):
         with OPENER.open(req, timeout=TIMEOUT) as r:
             raw = r.read(MAX_BYTES)
             if r.headers.get("Content-Encoding") == "gzip":
-                raw = gzip.decompress(raw)
+                raw = gzip.decompress(raw)  # fails by itself if cut off; some sites state the unpacked size as the length
+            elif r.length and len(raw) < MAX_BYTES:  # bytes still owed: half a page must not pass for the whole one
+                raise OSError(f"download cut off after {len(raw)} bytes")
             final, ctype = r.geturl(), r.headers.get("Content-Type", "")
     except urllib.error.HTTPError as e:
         if e.code in (401, 403, 429, 503):
@@ -111,6 +150,8 @@ def http_get(url: str, accept: str = "*/*", referer: str = ""):
         raise OSError(f"HTTP {e.code}") from None
     except urllib.error.URLError as e:
         raise OSError(str(e.reason)) from None
+    except (http.client.HTTPException, EOFError, zlib.error) as e:  # a broken or cut-off response
+        raise OSError(f"broken response ({type(e).__name__})") from None
     if urllib.parse.urlparse(final).netloc != urllib.parse.urlparse(url).netloc and BOT_HOST.search(final):
         raise Blocked(f"redirected to a bot gate: {final}")
     return final, ctype, raw
@@ -134,7 +175,11 @@ def pdf_to_text(raw: bytes, pdf_path: Path) -> str:
     pdf_path.write_bytes(raw)
     if not shutil.which("pdftotext"):
         return "[PDF saved; pdftotext (poppler-utils) is not installed, so no text was extracted]"
-    out = subprocess.run(["pdftotext", "-layout", str(pdf_path), "-"], capture_output=True, text=True, timeout=120)
+    try:
+        out = subprocess.run(["pdftotext", "-layout", str(pdf_path), "-"], capture_output=True, text=True,
+                             timeout=min(RUN_LIMIT, max(PDF_MIN, DEADLINE - time.monotonic())))
+    except subprocess.TimeoutExpired:
+        raise OSError(f"converting the PDF took too long; it is saved as {pdf_path}") from None
     text = out.stdout.strip()
     if len(re.findall(r"[^\W\d_]", text)) < 500:  # letters, not page breaks or stray numbers
         return ("[Scanned PDF with no text layer. Render the pages you need and view the images:\n"
@@ -328,17 +373,24 @@ def find(text: str, patterns: list, context: int = 160, limit: int = 5) -> None:
     flat = re.sub(r"\s+", " ", text)
     for pat in patterns:
         hits = list(re.finditer(pat, flat, re.I))
-        print(f"\n--find {pat!r}: {len(hits)} match(es)" + (f", showing {limit}" if len(hits) > limit else ""))
+        print(f"\n--find {pat!r}: {len(hits)} match(es)" + (f", showing {limit} (--max N for more)" if len(hits) > limit else ""))
         for m in hits[:limit]:
             print(f"  …{flat[max(0, m.start() - context):m.end() + context]}…")
 
 
 def main() -> None:
-    args, finds, name, refresh, show_links = [], [], None, False, False
+    global DEADLINE
+    DEADLINE = time.monotonic() + RUN_LIMIT
+    args, finds, name, refresh, show_links, limit = [], [], None, False, False, 5
     it = iter(sys.argv[1:])
     for a in it:
         if a == "--find":
             finds.append(next(it, ""))
+        elif a == "--max":
+            n = next(it, "")
+            if not n.isdigit() or int(n) < 1:
+                sys.exit("--max needs a whole number, e.g. --max 20")
+            limit = int(n)
         elif a == "--name":
             name = next(it, None)
         elif a == "--refresh":
@@ -399,7 +451,7 @@ def main() -> None:
         print(f"\n--links ({links_path.name}):")
         print(links_path.read_text(encoding="utf-8").rstrip() if links_path.exists() else "  none saved (not an HTML page)")
     if finds:
-        find(text, finds)
+        find(text, finds, limit=limit)
 
 
 if __name__ == "__main__":
