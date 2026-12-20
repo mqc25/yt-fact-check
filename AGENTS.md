@@ -314,6 +314,13 @@ Interviewees' numbers count the same as the host's: the channel chose to include
 | 2 | Main claims presented as fact with no attribution |
 | 1 | Fake, misattributed or misrepresented sources |
 
+A main claim also counts as credited when the video derives it step by step from checkable inputs (definitions, standard constants or
+sourced values), or shows the creator's own measurements with their method and data. Openly assumed values are fine only if the claim
+is about that example, not about the real world. A sum built on unsourced figures, or a figure that is only stated, doesn't count.
+Give a 4 on this basis only when the derived, measured and otherwise credited claims together cover most of the main claims; if they
+don't, leave the derived and measured ones out and score the rest by the table. Errors in a derivation count under core or precision,
+not here. A 5 still needs everything in its own test.
+
 **`accuracy` (overall)** = 0.40·core + 0.20·precision + 0.25·framing + 0.15·sourcing, **not rounded** (v4): keep
 the exact value, written with two decimals (3.75, 3.80, 4.00).
 Cap: if `acc_core` ≤ 2, then `accuracy` = `acc_core`. Good sourcing can't rescue a false thesis.

@@ -43,6 +43,9 @@ Contents: 1. Signals by dimension · 2. Precedents · 3. Reference values · 4. 
 - A source list for level 5 can be linked (description, pinned comment) **or** on screen: full citations (authors, title, venue or
   DOI) on the slides for the main claims count. A name or outlet alone is not a citation.
 - `[seed]` A source list that is padded (unrelated links, or only the channel's own videos) doesn't count as a source list.
+- Most main claims derived step by step from checkable inputs, backed by the creator's own measurements shown with their method and
+  data, or otherwise credited = **4**, even with no sources named. Sums built on unsourced figures ("let's say…" included, when the
+  conclusion is about the real world), and figures that are only stated, don't count.
 
 ### Authenticity: deception signals and how to check
 - `[seed]` Footage presented as original but found elsewhere. Check by reverse image search on thumbnails or key frames (Google Lens, TinEye).
@@ -123,6 +126,8 @@ Use this to score novelty and to spot repeated myths. One block per topic, added
 - **v4 clarification (no version change):** a disclosed sponsorship counts as disclosed even when the host's stake in the
   sponsor isn't mentioned; note the stake, don't deduct. A clip's own broadcaster logo or lower third, or a channel-added
   label naming the outlet, counts as a credit for third-party footage.
+- **v4 clarification (no version change):** for `acc_sourcing`, main claims derived on screen from checkable inputs, or measured by the
+  creator with method and data shown, count as credited. With otherwise credited claims they give a 4 if they cover most main claims.
 
 ## 6. Verdict-rule disagreements
 
