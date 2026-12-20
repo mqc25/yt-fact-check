@@ -260,7 +260,7 @@ class SourceReader(unittest.TestCase):
                 self.decode(page)
 
     def serve(self, *parts: bytes, trickle: bytes = b"") -> str:
-        """A local site that answers one request with `parts`, then repeats `trickle` until the test ends."""
+        """A local site that answers one request with `parts`, then repeats `trickle` for 10 s or until the test ends."""
         site, over = socket.create_server(("127.0.0.1", 0)), threading.Event()
         self.addCleanup(site.close)
         self.addCleanup(over.set)
@@ -271,7 +271,8 @@ class SourceReader(unittest.TestCase):
                 with conn:
                     conn.recv(65536)
                     conn.sendall(b"".join(parts))
-                    while trickle and not over.wait(0.05):
+                    end = time.monotonic() + 10  # so a missing time limit fails the test instead of hanging it
+                    while trickle and time.monotonic() < end and not over.wait(0.05):
                         conn.sendall(trickle)
         threading.Thread(target=answer, daemon=True).start()
         return f"http://127.0.0.1:{site.getsockname()[1]}/page"
@@ -307,13 +308,22 @@ class SourceReader(unittest.TestCase):
         ok, page = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n", b"whole page " * 50
         packed = gzip.compress(page)
         zipped = ok + b"Content-Encoding: gzip\r\n\r\n"
-        for head, body in ((ok + b"Content-Length: %d\r\n\r\n" % len(page), page), (ok + b"\r\n", page), (zipped, packed)):
+        for head, body in ((ok + b"Content-Length: %d\r\n\r\n" % len(page), page), (ok + b"\r\n", page), (zipped, packed),
+                           (ok + b"Content-Encoding: gzip\r\nContent-Length: %d\r\n\r\n" % len(page), packed)):  # unpacked size
             url = self.serve(head, body)
             self.assertEqual(self.mod.http_get(url), (url, "text/plain", page))
         for head, body in ((ok + b"Content-Length: 900\r\n\r\n", page), (zipped, packed[:-12]),
                            (ok + b"Transfer-Encoding: chunked\r\n\r\n", b"ff\r\nonly this")):
             with self.subTest(head), self.assertRaises(OSError):
                 self.mod.http_get(self.serve(head, body))
+
+    def test_a_late_request_gets_only_the_time_left(self):
+        self.mod.DEADLINE = time.monotonic() + 0.5
+        url, start = self.serve(b"HTTP/1.1 200 OK\r\n\r\n", trickle=b"x"), time.monotonic()
+        self.mod.REQUEST_LIMIT = 8  # short enough to fail, not hang, if the time left is ignored
+        with self.assertRaisesRegex(OSError, "time limit"):
+            self.mod.http_get(url)
+        self.assertLess(time.monotonic() - start, 5)
 
     def test_all_routes_share_one_time_limit(self):
         self.temp_root()

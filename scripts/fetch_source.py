@@ -139,10 +139,10 @@ def request(url: str, accept: str, referer: str):
     try:
         with OPENER.open(req, timeout=TIMEOUT) as r:
             raw = r.read(MAX_BYTES)
-            if r.length and len(raw) < MAX_BYTES:  # bytes still owed: half a page must not pass for the whole one
-                raise OSError(f"download cut off after {len(raw)} bytes")
             if r.headers.get("Content-Encoding") == "gzip":
-                raw = gzip.decompress(raw)
+                raw = gzip.decompress(raw)  # fails by itself if cut off; some sites state the unpacked size as the length
+            elif r.length and len(raw) < MAX_BYTES:  # bytes still owed: half a page must not pass for the whole one
+                raise OSError(f"download cut off after {len(raw)} bytes")
             final, ctype = r.geturl(), r.headers.get("Content-Type", "")
     except urllib.error.HTTPError as e:
         if e.code in (401, 403, 429, 503):
