@@ -43,6 +43,8 @@ Contents: 1. Signals by dimension · 2. Precedents · 3. Reference values · 4. 
 - A source list for level 5 can be linked (description, pinned comment) **or** on screen: full citations (authors, title, venue or
   DOI) on the slides for the main claims count. A name or outlet alone is not a citation.
 - `[seed]` A source list that is padded (unrelated links, or only the channel's own videos) doesn't count as a source list.
+- Main claims fully derived on screen, or the creator's own measurements shown with their method and data = **4**, even with no
+  sources named. Figures that are only stated don't count.
 
 ### Authenticity: deception signals and how to check
 - `[seed]` Footage presented as original but found elsewhere. Check by reverse image search on thumbnails or key frames (Google Lens, TinEye).

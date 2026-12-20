@@ -314,6 +314,9 @@ Interviewees' numbers count the same as the host's: the channel chose to include
 | 2 | Main claims presented as fact with no attribution |
 | 1 | Fake, misattributed or misrepresented sources |
 
+Main claims that the video fully derives on screen, or the creator's own measurements shown with their method and data, count as
+credited data (4): a viewer can check them. A 5 still needs a source list.
+
 **`accuracy` (overall)** = 0.40·core + 0.20·precision + 0.25·framing + 0.15·sourcing, **not rounded** (v4): keep
 the exact value, written with two decimals (3.75, 3.80, 4.00).
 Cap: if `acc_core` ≤ 2, then `accuracy` = `acc_core`. Good sourcing can't rescue a false thesis.
