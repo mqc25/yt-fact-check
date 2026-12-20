@@ -8,20 +8,24 @@ touched, and nothing is downloaded.
 """
 import contextlib
 import csv
+import gzip
 import importlib.util
 import io
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
 from fractions import Fraction
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 VID = "selftest001"
@@ -255,13 +259,86 @@ class SourceReader(unittest.TestCase):
             with self.assertRaises(self.mod.Blocked):
                 self.decode(page)
 
+    def serve(self, *parts: bytes, trickle: bytes = b"") -> str:
+        """A local site that answers one request with `parts`, then repeats `trickle` until the test ends."""
+        site, over = socket.create_server(("127.0.0.1", 0)), threading.Event()
+        self.addCleanup(site.close)
+        self.addCleanup(over.set)
+
+        def answer():
+            with contextlib.suppress(OSError):
+                conn, _ = site.accept()
+                with conn:
+                    conn.recv(65536)
+                    conn.sendall(b"".join(parts))
+                    while trickle and not over.wait(0.05):
+                        conn.sendall(trickle)
+        threading.Thread(target=answer, daemon=True).start()
+        return f"http://127.0.0.1:{site.getsockname()[1]}/page"
+
+    def run_main(self, *args):
+        """Run the script's main() with its cache in a temporary folder; return (exit code, output)."""
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["fetch_source.py", VID, *args]), contextlib.redirect_stdout(out):
+            try:
+                self.mod.main()
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue()
+
+    def temp_root(self) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.mod.ROOT = Path(tmp.name)
+        return self.mod.ROOT
+
     def test_a_trickling_site_hits_the_time_limit(self):
-        class Trickle:
-            def read1(self, n):
-                return b"x"  # always one more byte: never ends by itself
-        with self.assertRaises(OSError):
-            self.mod.read_body(Trickle(), time.monotonic() + 0.05)
-        self.assertEqual(self.mod.read_body(io.BytesIO(b"whole page"), time.monotonic() + 5), b"whole page")
+        self.mod.REQUEST_LIMIT = 0.5
+        ok = b"HTTP/1.1 200 OK\r\n"
+        for stage, parts, trickle in (("headers", (ok,), b"X-A: b\r\n"), ("body", (ok, b"\r\n"), b"x"),
+                                      ("redirect", (b"HTTP/1.1 302 Found\r\nLocation: /next\r\n\r\n",), b"x")):
+            url, start = self.serve(*parts, trickle=trickle), time.monotonic()
+            with self.subTest(stage), self.assertRaisesRegex(OSError, "time limit"):
+                self.mod.http_get(url)
+            self.assertLess(time.monotonic() - start, 5, stage)
+
+    def test_whole_and_cut_off_downloads(self):
+        ok, page = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n", b"whole page " * 50
+        packed = gzip.compress(page)
+        zipped = ok + b"Content-Encoding: gzip\r\n\r\n"
+        for head, body in ((ok + b"Content-Length: %d\r\n\r\n" % len(page), page), (ok + b"\r\n", page), (zipped, packed)):
+            url = self.serve(head, body)
+            self.assertEqual(self.mod.http_get(url), (url, "text/plain", page))
+        for head, body in ((ok + b"Content-Length: 900\r\n\r\n", page), (zipped, packed[:-12]),
+                           (ok + b"Transfer-Encoding: chunked\r\n\r\n", b"ff\r\nonly this")):
+            with self.subTest(head), self.assertRaises(OSError):
+                self.mod.http_get(self.serve(head, body))
+
+    def test_all_routes_share_one_time_limit(self):
+        self.temp_root()
+        self.mod.RUN_LIMIT = 0  # used up at once, so no route may send a request
+        code, out = self.run_main(self.serve(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n", b"a page"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("time limit reached", out)
+
+    def test_a_slow_pdf_conversion_is_a_failed_route(self):
+        pdf = self.temp_root() / "a.pdf"
+        self.mod.DEADLINE = time.monotonic()  # nothing left, but a PDF already here still gets PDF_MIN
+        with mock.patch.object(self.mod.shutil, "which", return_value="pdftotext"), \
+                mock.patch.object(self.mod.subprocess, "run", side_effect=subprocess.TimeoutExpired("pdftotext", 1)) as run:
+            with self.assertRaisesRegex(OSError, "took too long"):
+                self.mod.pdf_to_text(b"%PDF-", pdf)
+        self.assertEqual(run.call_args.kwargs["timeout"], self.mod.PDF_MIN)
+
+    def test_max_option(self):
+        saved = self.temp_root() / "cache" / VID / "src" / "page.txt"
+        saved.parent.mkdir(parents=True)
+        saved.write_text("ore rose. " * 8, encoding="utf-8")
+        for option, shown in (((), 5), (("--max", "7"), 7)):
+            code, out = self.run_main("https://example.org/page", "--name", "page", "--find", "rose", *option)
+            self.assertEqual((code, out.count("  …")), (0, shown), out)
+        self.assertNotEqual(self.run_main("https://example.org/page", "--max", "0")[0], 0)
 
     def test_find_limit(self):
         for limit, shown in ((5, 5), (7, 7), (20, 8)):
