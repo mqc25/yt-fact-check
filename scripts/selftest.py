@@ -6,6 +6,7 @@ Usage: .venv/bin/python -I scripts/selftest.py [-v]
 Every test works in a temporary copy of the scripts and templates, with an invented review: the real data/ is never
 touched, and nothing is downloaded.
 """
+import contextlib
 import csv
 import importlib.util
 import io
@@ -16,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from fractions import Fraction
@@ -252,6 +254,21 @@ class SourceReader(unittest.TestCase):
         for page in (wall, b"<html><div id=app></div></html>"):
             with self.assertRaises(self.mod.Blocked):
                 self.decode(page)
+
+    def test_a_trickling_site_hits_the_time_limit(self):
+        class Trickle:
+            def read1(self, n):
+                return b"x"  # always one more byte: never ends by itself
+        with self.assertRaises(OSError):
+            self.mod.read_body(Trickle(), time.monotonic() + 0.05)
+        self.assertEqual(self.mod.read_body(io.BytesIO(b"whole page"), time.monotonic() + 5), b"whole page")
+
+    def test_find_limit(self):
+        for limit, shown in ((5, 5), (7, 7), (20, 8)):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.mod.find("ore rose. " * 8, ["rose"], limit=limit)
+            self.assertEqual(out.getvalue().count("  …"), shown)
 
     def test_word_file(self):
         raw = self.zipped("word/document.xml", "<w:p><w:t>Iron </w:t><w:t>ore</w:t></w:p><w:p><w:t>A &amp; B</w:t></w:p>")
