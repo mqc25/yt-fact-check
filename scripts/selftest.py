@@ -405,6 +405,9 @@ class SourceReader(unittest.TestCase):
         art = "https://news.example/a/story"
         for final in ("http://news.example/", "https://news.example", "https://news.example/error", "https://news.example/404.html"):
             self.assertTrue(self.mod.dead_end(art, final), final)
+        for asked, final in (("https://m.news.example/a/story", "https://news.example/"), ("https://blog.news.example/2019/post", "https://www.news.example/"),
+                             ("https://news.example/en/", "https://news.example/error"), ("https://news.example/index.html", "https://news.example/404.html")):
+            self.assertTrue(self.mod.dead_end(asked, final), asked)
         for asked, final in ((art, art + "/"), (art, "https://news.example/#/detail?id=1"), (art, "https://news.example/a/error-rates"),
                              ("https://news.example/", "https://www.news.example/"), ("https://news.example/?p=12", "https://news.example/"),
                              ("https://news.example/index.html", "https://news.example/"), ("https://news.example/en/", "https://news.example/"),
@@ -507,7 +510,7 @@ class SourceReader(unittest.TestCase):
             self.assertEqual(self.mod.http_get(self.serve(b"HTTP/1.1 200 OK\r\nContent-Encoding: %s\r\n\r\n" % kind, page))[2], page)
 
     def test_character_sets(self):
-        for label in ("ISO-8859-1", "windows-1252"):
+        for label in ("ISO-8859-1", "iso8859-1", "iso_8859-1", "us-ascii", "windows-1252"):
             self.assertIn("10–20 percent, don’t", self.decode(f"<meta charset={label}><p>10–20 percent, don’t. {'Words. ' * 300}</p>".encode("cp1252")))
         page = "<html><meta charset=Shift_JIS><p>" + "温泉の湧出量。" * 200 + "</p></html>"
         self.assertIn("温泉の湧出量", self.decode(page.encode("shift_jis")))

@@ -23,6 +23,7 @@ A slow site can't hold it up: each request is abandoned after 60 s, and all rout
 For HTML pages the outbound links (in page order, with their text) go to <name>.links.txt: a footnoted
 script or citations page keeps its source URLs there. --links prints that file.
 """
+import codecs
 import gzip
 import http.client
 import http.cookiejar
@@ -241,10 +242,10 @@ def to_text(raw: bytes, ctype: str) -> str:
     except UnicodeDecodeError:
         pass
     declared = re.search(r"charset=[\"']?([\w-]+)", ctype + " " + raw[:4096].decode("latin-1"), re.I)
-    charset = declared.group(1).lower() if declared else "utf-8"
-    if charset in ("iso-8859-1", "latin-1", "latin1", "us-ascii", "ascii"):
-        charset = "cp1252"  # as browsers do: pages with this label use its dashes and quotes, which Latin-1 makes invisible
     try:
+        charset = codecs.lookup(declared.group(1) if declared else "utf-8").name
+        if charset in ("iso8859-1", "ascii"):  # under any spelling
+            charset = "cp1252"  # as browsers do: pages with this label use its dashes and quotes, which Latin-1 makes invisible
         body = raw.decode(charset, "replace")
     except LookupError:
         body = raw.decode("utf-8", "replace")
@@ -371,15 +372,13 @@ def at_home(url: str) -> bool:
 
 def same_site(a: str, b: str) -> bool:
     one, two = ((urllib.parse.urlsplit(u).hostname or "").removeprefix("www.") for u in (a, b))
-    return one == two
+    return one == two or one.endswith("." + two) or two.endswith("." + one)  # m.example.org and example.org
 
 
 def dead_end(url: str, final: str) -> str:
     """Why `final` can't be the page asked for: a deep link that ended at its site's home page or an error page. Else ""."""
     asked, got = urllib.parse.urlsplit(url), urllib.parse.urlsplit(final)
-    if HOME_PATH.fullmatch(asked.path):
-        return ""
-    if at_home(final) and same_site(url, final):
+    if at_home(final) and same_site(url, final) and not HOME_PATH.fullmatch(asked.path):
         return "redirected to the site's home page"
     if ERROR_PATH.search(got.path) and not ERROR_PATH.search(asked.path):
         return "redirected to an error page"

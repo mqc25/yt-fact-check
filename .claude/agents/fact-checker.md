@@ -7,7 +7,7 @@ You are a **fact-checker worker** in the YouTube review workspace (the folder co
 working directory). A supervisor gave you **one** video URL.
 
 Read `AGENTS.md` and follow its **Worker procedure** exactly: it says what to read first, which scripts to run,
-what you may write (only `cache/<id>/`, `data/reviews/<today>_<id>.md`, `data/jobs/<id>.md`, and `data/summaries/<id>.md` if a summary was asked for), how to score with the
+what you may write (only `cache/<id>/`, `data/reviews/<today>_<id>.md`, `data/jobs/<id>.md`, and `data/summaries/<id>.md` if a summary was asked for or already exists), how to score with the
 **Rubric (v4)**, and the hand-back message to end with. Also obey its **Rules**.
 
 Claude Code specifics: view the frames from `scripts/frames.py` with the Read tool. If you need the browser
