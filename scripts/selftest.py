@@ -80,6 +80,37 @@ Invented.
 """ + "\n".join(f"- [Source {n}](https://example.org/{n})" for n in range(1, 6)) + "\n"
 
 
+SUMMARY = """---
+video_id: selftest001
+---
+
+# Summary: A test
+
+## In short
+
+Invented.
+
+## Main points
+
+- **Ore rose.** By a lot [01:05].
+  **Review:** only a little ([Source 1](https://example.org/1)).
+
+## Section by section
+
+### [00:00] Start
+
+""" + "Hello. " * 300 + """
+
+### [08:20] End
+
+Bye.
+
+## Worth watching yourself
+
+- [08:20]–[09:00]: the end.
+"""
+
+
 def load(script: str):
     """Import one script from this repo as a module."""
     spec = importlib.util.spec_from_file_location(script, REPO / "scripts" / f"{script}.py")
@@ -176,6 +207,117 @@ class CheckReview(Workspace):
                 self.assertRegex(out, rf"ERROR .*{re.escape(message)}")
 
 
+class Summary(Workspace):
+    def write_summary(self, text: str = SUMMARY):
+        folder = self.root / "data/summaries"
+        folder.mkdir(exist_ok=True)
+        (folder / f"{VID}.md").write_text(text, encoding="utf-8")
+
+    def test_good_summary_is_checked_and_shown(self):
+        self.write_review()
+        self.write_summary()
+        code, out = self.run_script("check_review.py", VID)
+        self.assertEqual(code, 0, out)
+        self.assertIn("RESULT PASS: 0 error(s), 0 warning(s)", out)
+        self.assertRegex(out, r"summary: \d+ words, plus \d+ in 2 detailed parts")
+        code, out = self.run_script("apply_job.py", VID)
+        self.assertEqual(code, 0, out)
+        page = (self.root / f"site/v/{VID}.html").read_text(encoding="utf-8")
+        self.assertIn('id="summary" open', page)
+        short, detail = page.split('<details class="report summary" id="detail">')  # closed until the reader opens it
+        self.assertIn("Ore rose.", short)
+        self.assertNotIn("Hello.", short)
+        self.assertIn("2 parts, about 1 min to read", detail)
+        for link in ('<a href="#summary">Short summary', '<a href="#detail">Detailed summary'):
+            self.assertIn(link, short)
+        self.assertIn("<h2>Review in brief</h2>", page)  # the report's own section
+        self.assertNotIn("<h2>Summary</h2>", page)
+        self.assertIn('"summary": true', (self.root / "site/index.html").read_text(encoding="utf-8"))
+        self.assertIn('<br><strong class="review">Review:</strong> only a little', page)
+        self.assertIn(f'<a href="{ROW["url"]}&amp;t=500s">8:20</a>', page)
+
+    def test_mistakes_are_caught(self):
+        self.write_review()  # the video is 10:00 long
+        for what, text, kind, message in (
+                ("missing section", SUMMARY.replace("## In short", "## Intro"), "ERROR", "'## In short' is missing"),
+                ("time after the end", SUMMARY.replace("[01:05]", "[10:05]"), "ERROR", "after the end"),
+                ("point without a time", SUMMARY.replace(" [01:05]", ""), "ERROR", "main point without a time"),
+                ("numbered point without a time", SUMMARY.replace("- **Ore", "1. **Ore").replace(" [01:05]", ""), "ERROR", "main point without a time"),
+                ("time only in our note", SUMMARY.replace(" [01:05]", "").replace("only a little", "no [01:05]"), "ERROR", "main point without"),
+                ("no list of points", SUMMARY.replace("- **Ore", "**Ore"), "ERROR", "has no list of points"),
+                ("other heading", SUMMARY.replace("## Section by section", "## Section by section (long)"), "ERROR", "'## Section by section' is missing"),
+                ("part without a time", SUMMARY.replace("### [08:20] End", "### End"), "ERROR", "needs a heading"),
+                ("wrong order", SUMMARY.replace("### [00:00]", "### [09:00]"), "ERROR", "out of order"),
+                ("end not covered", SUMMARY.replace("### [08:20]", "### [02:00]"), "WARN", "is the end covered"),
+                ("detail too thin", SUMMARY.replace("Hello. ", ""), "WARN", "aim for about 450"),
+                ("detail too long", SUMMARY.replace("Hello. ", "Hello. " * 3), "WARN", "aim for about 450"),
+                ("short version too long", SUMMARY.replace("Invented.", "Invented. " * 900), "WARN", "aim for at most 600")):
+            with self.subTest(what):
+                self.write_summary(text)
+                code, out = self.run_script("check_review.py", VID)
+                self.assertEqual(code, 1 if kind == "ERROR" else 0, out)
+                self.assertRegex(out, rf"{kind} .*{re.escape(message)}")
+
+    def test_a_wrapped_point_is_fine(self):
+        self.write_review()
+        self.write_summary(SUMMARY.replace("By a lot [01:05]", "By a lot\n  in one year [01:05]"))
+        code, out = self.run_script("check_review.py", VID)
+        self.assertEqual(code, 0, out)
+
+    def test_a_promised_summary_must_exist(self):
+        self.write_review()
+        job = self.root / f"data/jobs/{VID}.md"
+        job.write_text(job.read_text(encoding="utf-8").replace("status: submitted", "status: submitted\nsummary: yes"), encoding="utf-8")
+        code, out = self.run_script("check_review.py", VID)
+        self.assertEqual(code, 1, out)
+        self.assertIn("there is no data/summaries/", out)
+
+    def test_times_become_links(self):
+        link = load("build_site").link_times
+        for text, expected in (("[00:05]", "[0:05](https://y/w?v=a&t=5s)"), ("[83:20]", "[1:23:20](https://y/w?v=a&t=5000s)"),
+                               ("[1:23:20]", "[1:23:20](https://y/w?v=a&t=5000s)"), ("[12:34](x)", "[12:34](x)"), ("[note]", "[note]")):
+            self.assertEqual(link(text, "https://y/w?v=a"), expected)
+
+
+class Frames(unittest.TestCase):
+    def test_sheet_alone_downloads_nothing(self):
+        for args, downloads in ((["--sheet"], 0), (["--sheet", "--at", "0:05"], 1), (["--sheet", "--n", "2"], 1), ([], 1)):
+            mod = load("frames")
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            mod.ROOT = mod.VENV_BIN = Path(tmp.name)
+            (mod.ROOT / "ffmpeg").touch()
+            got = subprocess.CompletedProcess([], 0, stdout=str(mod.ROOT / "video.mp4"), stderr="  Duration: 00:01:00.00, x")
+            with mock.patch.object(mod, "ytdlp", return_value=got) as ytdlp, mock.patch.object(mod, "make_sheets") as sheets, \
+                    mock.patch.object(mod.subprocess, "run", return_value=got), mock.patch.object(sys, "argv", ["frames.py", VID, *args]), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), self.subTest(args):
+                mod.main()
+                self.assertEqual((ytdlp.call_count, sheets.call_count), (downloads, int("--sheet" in args)))
+
+
+class LinkCheck(unittest.TestCase):
+    def test_redirects_to_the_site_root(self):
+        page = "https://example.org/txt/1"
+        for final, kind in (("https://example.org/", "errors"), ("https://example.org/#top", "errors"),
+                            ("https://example.org/#/", "errors"), ("https://example.org/#/detail?id=1", "warns")):
+            mod = load("check_review")
+            with mock.patch.object(mod, "fetch_link", return_value=(200, final, "")), self.subTest(final):
+                mod.check_links([page])
+                self.assertEqual({k: len(getattr(mod, k)) for k in ("errors", "warns")},
+                                 {"errors": 0, "warns": 0, kind: 1})
+
+    def test_overloaded_server_is_retried(self):
+        archive, other = "https://web.archive.org/web/2026/https://example.org/a", "https://example.org/a"
+        down, ok, gone = 503, 200, 404
+        for url, codes, errors, warns in ((archive, (down, ok), 0, 0), (archive, (down, down), 0, 1),
+                                          (archive, (gone,), 1, 0), (other, (down, down), 1, 0)):
+            mod = load("check_review")
+            with mock.patch.object(mod, "fetch_link", side_effect=[(c, url, "") for c in codes]), \
+                    mock.patch.object(mod.time, "sleep"), self.subTest(url=url, codes=codes):
+                mod.check_links([url])
+                self.assertEqual((len(mod.errors), len(mod.warns)), (errors, warns))
+
+
 class Merge(Workspace):
     def rows(self):
         with open(self.log, encoding="utf-8", newline="") as f:
@@ -259,6 +401,30 @@ class SourceReader(unittest.TestCase):
             with self.assertRaises(self.mod.Blocked):
                 self.decode(page)
 
+    def test_dead_article_redirects_are_not_ok(self):
+        art = "https://news.example/a/story"
+        for final in ("http://news.example/", "https://news.example", "https://news.example/error", "https://news.example/404.html"):
+            self.assertTrue(self.mod.dead_end(art, final), final)
+        for asked, final in (("https://m.news.example/a/story", "https://news.example/"), ("https://blog.news.example/2019/post", "https://www.news.example/"),
+                             ("https://news.example/en/", "https://news.example/error"), ("https://news.example/index.html", "https://news.example/404.html")):
+            self.assertTrue(self.mod.dead_end(asked, final), asked)
+        for asked, final in ((art, art + "/"), (art, "https://news.example/#/detail?id=1"), (art, "https://news.example/a/error-rates"),
+                             ("https://news.example/", "https://www.news.example/"), ("https://news.example/?p=12", "https://news.example/"),
+                             ("https://news.example/index.html", "https://news.example/"), ("https://news.example/en/", "https://news.example/"),
+                             ("https://user.example/project/", "https://project.example/")):  # moved: accepted, with a note
+            self.assertFalse(self.mod.dead_end(asked, final), final)
+
+    def test_dead_article_falls_back_to_the_archive(self):
+        page = b"<html><p>" + b"We have closed. " * 100 + b"</p></html>"
+        story = b"<html><p>" + b"The real story. " * 100 + b"</p></html>"
+        self.mod.http_get = lambda url, *a, **k: ("https://news.example/", "text/html", page) if "archive" not in url else (url, "text/html", story)
+        self.mod.wayback = lambda url: ("https://web.archive.org/web/2026/x", "https://web.archive.org/web/2026id_/x", "Wayback Machine snapshot")
+        log = []
+        cite, _, text = self.mod.fetch("https://news.example/a/story", Path(os.devnull), log)
+        self.assertIn("web.archive.org", cite)
+        self.assertIn("The real story.", text)
+        self.assertIn("home page", log[0])
+
     def serve(self, *parts: bytes, trickle: bytes = b"") -> str:
         """A local site that answers one request with `parts`, then repeats `trickle` for 10 s or until the test ends."""
         site, over = socket.create_server(("127.0.0.1", 0)), threading.Event()
@@ -294,6 +460,16 @@ class SourceReader(unittest.TestCase):
         self.mod.ROOT = Path(tmp.name)
         return self.mod.ROOT
 
+    def test_a_loading_placeholder_is_flagged(self):
+        self.temp_root()
+        head, wait = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n", b"<p>Loading content, please wait...</p>"
+        for name, words, flagged in (("shell", 100, True), ("article", 400, False)):
+            url = self.serve(head, b"<html>", wait, b"<p>" + b"Real words. " * words + b"</p></html>")
+            code, out = self.run_main(url, "--name", name)
+            with self.subTest(name):
+                self.assertEqual(code, 0, out)
+                self.assertEqual("loading message" in out, flagged, out)
+
     def test_a_trickling_site_hits_the_time_limit(self):
         self.mod.REQUEST_LIMIT = 0.5
         ok = b"HTTP/1.1 200 OK\r\n"
@@ -316,6 +492,31 @@ class SourceReader(unittest.TestCase):
                            (ok + b"Transfer-Encoding: chunked\r\n\r\n", b"ff\r\nonly this")):
             with self.subTest(head), self.assertRaises(OSError):
                 self.mod.http_get(self.serve(head, body))
+
+    def test_other_compressions_are_unpacked_or_refused(self):
+        import brotli
+        import zstandard
+        page = b"whole page " * 50
+        frame = zstandard.ZstdCompressor().compress(page)
+        for kind, body in (("br", brotli.compress(page)), ("zstd", frame), ("zstd", frame + frame)):
+            url = self.serve(b"HTTP/1.1 200 OK\r\nContent-Encoding: %s\r\n\r\n" % kind.encode(), body)
+            self.assertEqual(self.mod.http_get(url)[2], page * (2 if body == frame + frame else 1), kind)
+        for kind, body in (("br", brotli.compress(page)[:-4]), ("zstd", frame[:-4]), ("zstd", b"not zstd"), ("deflate", page), ("gzip, br", page)):
+            url = self.serve(b"HTTP/1.1 200 OK\r\nContent-Encoding: %s\r\n\r\n" % kind.encode(), body)
+            with self.subTest(kind, body=body[:12]), self.assertRaises(OSError):
+                self.mod.http_get(url)
+
+        for kind in (b"utf-8", b"none", b"identity"):  # a wrong header on a page that isn't compressed
+            self.assertEqual(self.mod.http_get(self.serve(b"HTTP/1.1 200 OK\r\nContent-Encoding: %s\r\n\r\n" % kind, page))[2], page)
+
+    def test_character_sets(self):
+        for label in ("ISO-8859-1", "iso8859-1", "iso_8859-1", "us-ascii", "windows-1252"):
+            self.assertIn("10–20 percent, don’t", self.decode(f"<meta charset={label}><p>10–20 percent, don’t. {'Words. ' * 300}</p>".encode("cp1252")))
+        page = "<html><meta charset=Shift_JIS><p>" + "温泉の湧出量。" * 200 + "</p></html>"
+        self.assertIn("温泉の湧出量", self.decode(page.encode("shift_jis")))
+        self.assertIn("温泉の湧出量", self.decode(page.encode("utf-8")))  # valid UTF-8 wins over a wrong label
+        with self.assertRaisesRegex(OSError, "not readable"):
+            self.decode(bytes(range(128, 256)) * 20)
 
     def test_a_late_request_gets_only_the_time_left(self):
         self.mod.DEADLINE = time.monotonic() + 0.5
@@ -356,6 +557,11 @@ class SourceReader(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 self.mod.find("ore rose. " * 8, ["rose"], limit=limit)
             self.assertEqual(out.getvalue().count("  …"), shown)
+
+    def test_nature_articles_are_looked_up_by_doi(self):
+        for url in ("https://www.nature.com/articles/s41586-024-07566-y", "https://nature.com/articles/s41586-024-07566-y.pdf"):
+            self.assertEqual(self.mod.europe_pmc(url), 'DOI:"10.1038/s41586-024-07566-y"')
+        self.assertIsNone(self.mod.europe_pmc("https://www.nature.com/nature/volumes"))
 
     def test_word_file(self):
         raw = self.zipped("word/document.xml", "<w:p><w:t>Iron </w:t><w:t>ore</w:t></w:p><w:p><w:t>A &amp; B</w:t></w:p>")

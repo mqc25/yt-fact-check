@@ -17,9 +17,11 @@ consistent and gets better over time.
 | **`data/`** | **Everything this project has learned, in one portable folder**: every `data/…` row in this table. |
 | `data/log.csv` | One row per reviewed video. The source of truth for scores. Never delete rows; add a revision row instead. |
 | `data/reviews/YYYY-MM-DD_<videoId>.md` | Full report for each video: claims checked, sources, reasoning. |
+| `data/summaries/<videoId>.md` | Optional: what the video says, for a user who won't watch it. Written only when the user asks. Shown on the video's page. |
 | `data/CALIBRATION.md` | What the project has learned: signals for each dimension, precedent examples for each score, verified reference values, topic benchmarks, rubric changes, and a lessons log. |
 | `data/channels.md` | Track record for each channel, updated after every review. |
 | `templates/review.md` | Skeleton for a new report. |
+| `templates/summary.md` | Skeleton for the optional summary. |
 | `templates/job.md` | Skeleton for a worker's hand-off: log row, proposed updates, hard calls, issues, supervisor review. |
 | `data/jobs/<videoId>.md` | One hand-off per video. `status: submitted` → `applied` (or `returned`). Kept as the audit trail. |
 | `data/issues.md` | Ledger of every issue workers report, with the supervisor's ruling and fix. |
@@ -28,12 +30,12 @@ consistent and gets better over time.
 | `scripts/gather.py` | **The worker's first command.** Runs `fetch.sh`, then `channel.py`, `frames.py` and `voice_check.py` at the same time in the background; `--wait` collects their results. State in `cache/<id>/gather.json`. |
 | `scripts/slots.py` | Machine-wide queue used by those scripts, so parallel workers share the processor, memory and YouTube access. Limits scale with the machine; run it alone to see them and what is running. |
 | `scripts/share.py` | Video claims and the merge lock, for when several copies of this repo (e.g. two computers) share one `data/` folder. State in `data/.locks/`. |
-| `scripts/fetch.sh` | Metadata, description and transcript into `cache/<videoId>/` (`meta.md`, `transcript.txt`, `<id>.info.json`). Metadata first, then manual English captions, then one auto track; each step retried once. |
+| `scripts/fetch.sh` | Metadata, description and transcript into `cache/<videoId>/` (`meta.md`, `transcript.txt`, `<id>.info.json`; the text is made by `scripts/summarize.py`, which doesn't write summaries). Metadata first, then manual English captions, then one auto track; each step retried once. |
 | `scripts/channel.py` | Channel About text, subscriber count, recent uploads and upload cadence into `cache/<id>/channel.md`. |
 | `scripts/frames.py` | Still frames (no captions, no player controls) into `cache/<id>/frames/<mm-ss>.jpg`; `--sheet` tiles the saved ones into `cache/<id>/sheets/`. |
 | `scripts/voice_check.py` | Optional (`scripts/setup.sh --audio`, or `--audio-gpu` for an NVIDIA GPU, which it then uses by itself): a few audio clips into `cache/<id>/audio/`, scored by an open AI-voice detector into `cache/<id>/voice_check.md`. |
 | `scripts/fetch_source.py` | One source page as text into `cache/<id>/src/`, with fair fallbacks when a site blocks scripts; prints the URL to cite. `--find` shows matches in context; `--links` lists the page's outbound links (a citations page's footnote URLs). |
-| `scripts/check_review.py` | Mechanical checks on one review: structure, links, tallies, score arithmetic, verdict rules. |
+| `scripts/check_review.py` | Mechanical checks on one review: structure, links, tallies, score arithmetic, verdict rules, and the summary if there is one. |
 | `scripts/apply_job.py` | Supervisor only: re-checks a job, appends its log row, marks it applied, rebuilds the site. |
 | `scripts/selftest.py` | Offline tests of the scoring rules, review check, merge, locks, site build and source reader, in a temporary copy that never touches `data/`. `.github/workflows/ci.yml` runs them on GitHub for every pull request and push to `main`. Run them after changing a script; when the rubric changes, update its expected scores too. |
 | `requirements.txt` + `scripts/setup.sh` | Pinned Python dependencies (yt-dlp, deno, Markdown, a bundled ffmpeg) and the script that installs them into `.venv/`. `requirements-audio.txt` (CPU PyTorch, transformers) is the optional extra for `voice_check.py`, installed with `scripts/setup.sh --audio`; `requirements-audio-gpu.txt` is the same for an NVIDIA GPU (`--audio-gpu`; setup in README.md). Keep the versions in the two files in step. The model weights go to `.models/` (git-ignored). |
@@ -80,7 +82,7 @@ The workspace runs as a **supervisor** plus **one fact-checker worker per link**
 
 | Files | Written by |
 |---|---|
-| `cache/<id>/`, `data/reviews/<date>_<id>.md`, `data/jobs/<id>.md` | worker (its own video only) |
+| `cache/<id>/`, `data/reviews/<date>_<id>.md`, `data/jobs/<id>.md`, `data/summaries/<id>.md` (if asked for, or already there) | worker (its own video only) |
 | `data/log.csv`, `data/channels.md`, `data/CALIBRATION.md`, `data/issues.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `templates/`, `scripts/`, `.claude/`, `site/` | supervisor only |
 
 Workers can run in parallel because they never touch shared files. The supervisor merges one job at a time.
@@ -92,7 +94,7 @@ files in `data/`. Exit code 4 means the other copy holds it: tell the user which
 supervisor session per repo copy, because claims and the lock belong to the copy.
 
 **Single-agent mode.** If the agent can't start sub-agents, the one session does both roles, one video at a time:
-run the Worker procedure (steps 1–7) for the video, then switch to supervisor and run the Supervisor workflow
+run the Worker procedure (steps 1–8) for the video, then switch to supervisor and run the Supervisor workflow
 from step 2. In step 2, re-open the cited pages instead of trusting what you wrote. Say "single-agent mode" in
 the job's `## Supervisor review`, since the check isn't independent.
 
@@ -103,6 +105,10 @@ the job's `## Supervisor review`, since the check isn't independent.
    `.venv/bin/python -I scripts/share.py claim <id> …` and skip any that another copy holds. Then start one worker per
    link, in parallel if the agent can, with this prompt:
    > You are a fact-checker worker. Read `AGENTS.md` and follow the **Worker procedure** exactly, for this one video: `<url>`
+   - If the user asks for a summary ("summarize", "too long to watch"), add this line to the prompt:
+     > The user also wants a summary: do the Summary step too.
+
+     For a video that is already in the log, only the summary is needed: see **Adding a summary later** below.
    - Use the agent's own way to start sub-agents (Claude Code: see `CLAUDE.md`). With none, use single-agent mode.
    - Tell the user which jobs started. Handle each hand-back as it arrives; don't wait for all of them.
    - If a review is dropped, give the claim back: `.venv/bin/python -I scripts/share.py release <id>`.
@@ -117,6 +123,8 @@ the job's `## Supervisor review`, since the check isn't independent.
       - **2 more claims at random**, at least one of them ✅;
       - **consistency**: is the same kind of evidence scored the same way as in earlier `data/log.csv` rows?
       - **AI-assist and authenticity**: do the listed signals justify the band and the deductions?
+      - **the summary**, if there is one: check it against the transcript at the times given: "In short", every main point, and the detailed
+        version. Is it what the speaker said, credited to the right person, with their own caveats? Is an important part missing or vague?
    3. Write the outcome in the job's `## Supervisor review`: what was re-verified, what changed, and why.
       If a score changes, edit the report **and** the job's log row, re-run the check, and add a
       "supervisor adjustment" line to the report's Revision log.
@@ -137,6 +145,13 @@ the job's `## Supervisor review`, since the check isn't independent.
    Then release the lock, also if something went wrong: `.venv/bin/python -I scripts/share.py unlock`.
 6. **Reply** for each video: the scores table, the verdict, the 3 most important findings, the confidence,
    the page link that `apply_job.py` printed, what the supervisor changed, and the issues with their rulings.
+   If there is a summary, put its "In short" and main points first: that is what the user asked to read.
+
+**Adding a summary later.** For a video that is already in the log: claim it, run `scripts/gather.py` if its transcript is no longer in
+`cache/`, and write the summary as in the Worker procedure's Summary step, using the existing report for the **Review:** notes (a worker
+or the supervisor can do it). Then run `check_review.py <id>`, check the summary as in step 2.2, rebuild the site and release the claim.
+The scores, the log and the job stay as they are. A user who wants only a summary of a new video gets it in the chat and in
+`data/summaries/<id>.md`; say that nothing in it was fact-checked, and release the claim. It has no page on the site until the video is reviewed.
 
 If the user disagrees with a verdict, or later evidence shows it was wrong: add a revision row
 to `data/log.csv` with the same `video_id`, `revision` + 1, and a note. Record the lesson in `data/CALIBRATION.md`.
@@ -144,7 +159,7 @@ Hold the merge lock (step 3) for these edits too.
 
 ## Worker procedure (what each fact-checker does for its one link)
 
-You write **only** `cache/<id>/`, `data/reviews/<today>_<id>.md` and `data/jobs/<id>.md`. **Never edit** shared files
+You write **only** `cache/<id>/`, `data/reviews/<today>_<id>.md`, `data/jobs/<id>.md` and, if asked for or already there, `data/summaries/<id>.md`. **Never edit** shared files
 (see Roles), even if a script or rule blocks you: record it as an issue instead. Other workers may be running
 at the same time, and the supervisor serialises all shared-file changes. Leave leftover files in `cache/` alone: it is
 disposable, and a delete command can be blocked by a safety check.
@@ -170,14 +185,19 @@ disposable, and a delete command can be blocked by a safety check.
      usually in the video description (`meta.md`).
    - `.venv/bin/python -I scripts/frames.py <id>` (run by `gather.py`): 7 evenly spaced frames (by hand: `--n 10`, or `--at 1:05,6:10` for
      specific moments, e.g. to zoom in on a possible watermark). With many frames, `--sheet` tiles the saved ones 9 to an image in
-     `cache/<id>/sheets/`, without downloading again. **View the images** if you can; otherwise
+     `cache/<id>/sheets/`, without downloading again (add `--at` to save new frames first). **View the images** if you can; otherwise
      treat visuals as not inspected (see Agent capabilities).
+     Evenly spaced frames miss short graphics: before writing that the video leaves something out or gets it wrong, view the frame at that
+     moment (`--at`), because the graphic can say more than the narration.
    - `.venv/bin/python -I scripts/voice_check.py <id>` (run by `gather.py`; ignore it if the video has no narration): scores 3 clips of 30 s with an open
      AI-voice detector (`P(AI voice)`, verdict `ai` / `uncertain` / `human`). Above 0.5 it re-scores the clips with the lows removed
      (pass 2), because heavily cleaned-up human narration can score as AI on pass 1. If it says it needs the audio extras, the
      voice counts as **not inspected**. Quote both pass scores and the verdict in the AI-assist row. It is one signal, not
      proof: weigh it with the voice's own traits and the data/CALIBRATION.md §3 voice-check row for known channels. It scores
      only the original-language track (`Audio track` line in `voice_check.md`): YouTube's auto-dubs are synthetic and never count.
+     When the verdict is `ai` and no narrator is credited, score 2–3 of the channel's other uploads as controls, at least one of them
+     several years old (or the oldest there is): `voice_check.py <id> <id> …` with their video ids (about 25 s each; the clips go to those videos' `cache/`
+     folders, which is fine). Don't download them yourself and use `--file`, which scores the whole file and takes minutes.
    - To compare against the channel's other uploads (a script template, a recurring voice), save their captions to
      `cache/<id>/related/` (e.g. `yt-dlp --skip-download --write-auto-subs --sub-langs en-orig -P cache/<id>/related <url>`).
    - If `fetch.sh` fails (YouTube changes break yt-dlp; the supervisor bumps the pin in `requirements.txt`
@@ -226,11 +246,28 @@ disposable, and a delete command can be blocked by a safety check.
    `iea.blob.core.windows.net` PDFs, DOJ releases through Reuters/AP). Use Python `re` or `--find` for context
    searches: some `grep` builds (ugrep) reject bounded repeats like `.{0,150}`.
 5. **Score** using the rubric below (calculate `accuracy` and the verdict with the formulas; show the arithmetic in the report), then write `data/reviews/<date>_<id>.md` from the template.
-6. **Write the job hand-off** `data/jobs/<id>.md` from `templates/job.md`:
+6. **Summary: only if the dispatch prompt asks for one.** If `data/summaries/<id>.md` already exists, though, always bring its **Review:** notes
+   in line with your findings: the site will show it, and a missing note reads as agreement. To make one,
+   use `templates/summary.md` and write for someone who won't watch the video:
+   - Say what the video says, not what you think of it. Work from the whole transcript, not from the claims table: the claims are the
+     checkable parts, which are often not the main ones.
+   - Credit views to the person who holds them ("the guest argues…"), and keep their hedges ("probably", "my guess"). Auto-captions have
+     no speaker names and misspell people and products: use the show's own transcript if there is one, and say when a name or speaker is unclear.
+   - Put your findings only in the **Review:** notes, so the reader can always tell the video's words from the fact-check.
+   - It has two levels. The **short version** ("In short", "Main points", "Worth watching yourself") is at most about 600 words. The
+     **detailed version** ("Section by section") replaces watching: about 45 words per minute of video. The site shows it closed, to open.
+   - In the detailed version, start a new part whenever the topic changes (about every 3–5 minutes) and cover the video to its end. For
+     each point give the claim **and** the reasoning, examples, numbers and names behind it, what the other speaker pushed back on, and what was left
+     open. "They discuss X" is too vague: say what was said about X. Explain a technical term the first time it is needed.
+   - Give a time for every main point and part, as `[12:34]` or `[1:02:34]`, copied from the transcript. The site turns them into links.
+     In a long part, add times inside the text too.
+   - Paraphrase. Quote only short phrases where the wording matters.
+7. **Write the job hand-off** `data/jobs/<id>.md` from `templates/job.md`:
    - the `data/log.csv` row as one CSV line that matches the `data/log.csv` header exactly (26 fields, revision 0,
      `report` written relative to `data/`: `reviews/<date>_<id>.md`,
      rubric v4; quote fields containing commas);
    - the 3 most important findings;
+   - `summary: yes` in its front matter if the prompt asked for a summary, else `summary: no`;
    - the proposed `data/channels.md` row or change;
    - proposed `data/CALIBRATION.md` additions, **only what is new** (a signal not already listed, a score level or
      hard call not yet in §2, a number not yet in §3, a topic block for §4, §6 rule disagreements, §7 lessons);
@@ -238,11 +275,11 @@ disposable, and a delete command can be blocked by a safety check.
    - **every issue you ran into**, with evidence and a suggested fix: tool failures, dead or paywalled sources,
      sources that contradict each other, unclear or conflicting rules, script bugs, anything that slowed you
      down. "None" is a valid answer only if nothing went wrong.
-7. **Self-check:** `.venv/bin/python -I scripts/check_review.py <id> --links`. Fix every ERROR, and explain any WARN in the job.
-8. **Hand back** with this short message (in single-agent mode, go on to the supervisor check instead):
+8. **Self-check:** `.venv/bin/python -I scripts/check_review.py <id> --links`. Fix every ERROR, and explain any WARN in the job.
+9. **Hand back** with this short message (in single-agent mode, go on to the supervisor check instead):
    ```
    JOB <id>: <verdict> · accuracy <x> (core/prec/framing/sourcing) · auth <a> · novelty <n> · AI <ai>% · confidence <c>
-   Report: data/reviews/<date>_<id>.md · Job: data/jobs/<id>.md
+   Report: data/reviews/<date>_<id>.md · Job: data/jobs/<id>.md · Summary: <data/summaries/<id>.md, or not asked for>
    Self-check: <PASS | n errors fixed, n warnings explained>
    Hard calls: <dimension: a vs b, one line each, or none>
    Issues: <count>, one line each with type
@@ -294,7 +331,9 @@ Tag each row of the claims table first (✅ / 🟡 / ❌ / ❓, core or minor). 
 | 2 | 4+ major errors, **or** 2+ major errors on core claims |
 | 1 | Numbers look invented or are systematically wrong |
 
-Interviewees' numbers count the same as the host's: the channel chose to include them.
+Interviewees' numbers count the same as the host's: the channel chose to include them. So do claims about how something works in viewer comments
+that the host reads out without correcting. A commenter's own story is ❓ unless documents are shown.
+Figures in a film or TV clip that the video uses as evidence count too.
 
 **`acc_framing`: is certainty matched to the evidence? (overstatement, missing caveats, cherry-picking)**
 | Score | Test |
@@ -321,6 +360,9 @@ Give a 4 on this basis only when the derived, measured and otherwise credited cl
 don't, leave the derived and measured ones out and score the rest by the table. Errors in a derivation count under core or precision,
 not here. A 5 still needs everything in its own test.
 
+Text taken nearly word for word from a source the video never names rules out a 5, and those passages count as existing coverage under novelty.
+Give the timestamps and the link in the report. It is not an authenticity deduction.
+
 **`accuracy` (overall)** = 0.40·core + 0.20·precision + 0.25·framing + 0.15·sourcing, **not rounded** (v4): keep
 the exact value, written with two decimals (3.75, 3.80, 4.00).
 Cap: if `acc_core` ≤ 2, then `accuracy` = `acc_core`. Good sourcing can't rescue a false thesis.
@@ -328,14 +370,20 @@ Cap: if `acc_core` ≤ 2, then `accuracy` = `acc_core`. Good sourcing can't resc
 
 ### Authenticity: is the video what it says it is? (start at 5, subtract, minimum 1)
 - −1: the title or thumbnail promises something the video doesn't deliver, or misrepresents it
-- −1: sponsorship or affiliate links not disclosed. A disclosed sponsorship counts as disclosed even if the host's own stake
+- −1: sponsorship or affiliate links not disclosed. An affiliate link to the creator's own product (e.g. their book on Amazon) counts
+  too; a plain link to it doesn't. A disclosed sponsorship counts as disclosed even if the host's own stake
   in the sponsor (e.g. a creator-owned platform) isn't mentioned: note the stake in the report, don't deduct.
 - −1: footage from identifiable **other creators** (news outlets and broadcasters, other YouTubers, documentaries,
   films, agencies' news clips) not credited, or any third-party footage presented as the channel's own.
   *Generic licensed stock footage (agency B-roll) needs no credit* (v3). If you can't tell whether a clip is stock or
   someone's news or footage, look for a watermark or logo, or reverse-search a frame. With no evidence it's another creator's, don't deduct.
   A clip showing its broadcaster's own logo or lower third, or a channel-added label naming the outlet, counts as credited.
-- −2: AI-generated or synthetic voice, faces or footage shown as real without disclosure
+- −2: AI-generated or synthetic faces or footage shown as real without disclosure, or a synthetic voice presented as someone else's real
+  words (a fake interview or quote).
+  *An undisclosed synthetic narrator costs nothing here*, even one that speaks as a person ("personally saved me hours"): score it under
+  AI-assist and mention it in the report.
+  *Unlabelled AI-made illustrations cost nothing here either*, as long as the video doesn't present them as a real person, event or piece of
+  evidence (e.g. a generic family beside a statistic): count them under `ai_visuals` and note them in the report
 - −2: misleading edits (out-of-context clips, spliced quotes)
 - = 1 regardless: impersonation, fabricated footage, or a staged event presented as real
 

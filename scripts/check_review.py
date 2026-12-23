@@ -5,6 +5,7 @@ Usage: .venv/bin/python -I scripts/check_review.py <videoId> [--links]
 
 Checks the report (data/reviews/*_<id>.md) and the scores row: the job hand-off's ## Log row
 (data/jobs/<id>.md) if it exists, otherwise the latest log.csv revision for that id.
+Also checks the optional summary (data/summaries/<id>.md): sections, times and length.
 Prints ERROR / WARN / OK lines and exits 1 if there are any errors.
 It checks structure, links and arithmetic only. Whether a claim is TRUE is the supervisor's job.
 """
@@ -92,6 +93,55 @@ def fmt(x):
     return f"{float(x):g}"
 
 
+SUMMARY_SECTIONS = ["In short", "Main points", "Worth watching yourself", "Section by section"]
+TIME_RE = re.compile(r"\[(\d+(?::\d\d){1,2})\]")
+
+
+def seconds(time_text):
+    """'12:34', '94:03' or '1:34:03' as seconds; 0 if it isn't a time."""
+    if not re.fullmatch(r"\d+(:\d\d){1,2}", time_text or ""):
+        return 0
+    return sum(int(part) * 60 ** i for i, part in enumerate(reversed(time_text.split(":"))))
+
+
+def check_summary(text, length):
+    """The optional summary of a video that is `length` seconds long (0 = unknown). Returns the links in it."""
+    before = len(errors)
+    body = split_frontmatter(text)[1]
+    for name in SUMMARY_SECTIONS:
+        # The exact heading: the site looks for "Section by section" to show it as the detailed version.
+        if not re.search(rf"^## {name}[ \t]*$", body, re.M) or not section(body, name).strip():
+            err(f"summary: section '## {name}' is missing or empty")
+    points = re.split(r"^(?=(?:[-*+]|\d+[.)]) )", section(body, "Main points"), flags=re.M)[1:]
+    if not points:
+        err("summary: '## Main points' has no list of points")
+    for point in points:  # with its wrapped lines, but a time in our own note doesn't count
+        if not TIME_RE.search(point.split("**Review:**")[0]):
+            err(f"summary: main point without a time like [12:34]: {point.splitlines()[0][:60]}")
+    for t in TIME_RE.findall(body):
+        if length and seconds(t) > length:
+            err(f"summary: [{t}] is after the end of the video")
+    parts = re.findall(r"^### (.*)$", section(body, "Section by section"), re.M)
+    times = [TIME_RE.match(p) for p in parts]
+    if not parts or not all(times):
+        err("summary: every part under '## Section by section' needs a heading like '### [12:34] Topic'")
+    else:
+        starts = [seconds(m.group(1)) for m in times]
+        if starts != sorted(starts):
+            err("summary: the parts under '## Section by section' are out of order")
+        if length and starts[-1] < length * 0.6:
+            warn("summary: the last part starts before 60% of the video: is the end covered?")
+    detail = len(LINK_RE.sub(r"\1", section(body, "Section by section")).split())
+    short = len(LINK_RE.sub(r"\1", body).split()) - detail
+    if short > 800:
+        warn(f"summary: the short version has {short} words, aim for at most 600")
+    if length and not 25 <= detail / (length / 60) <= 60:
+        warn(f"summary: 'Section by section' has {detail} words, aim for about {length / 60 * 45:.0f} (45 per minute of video)")
+    if len(errors) == before:
+        ok(f"summary: {short} words, plus {detail} in {len(parts)} detailed parts")
+    return {u for _, u in LINK_RE.findall(body)}
+
+
 RUBRIC = "v4"  # current rubric version (AGENTS.md); bump together
 
 SOFT_404 = re.compile(r"not found|\b404\b|page you requested|page does not exist|no longer available", re.I)
@@ -132,9 +182,9 @@ def fetch_link(u):
 def check_links(urls):
     for u in urls:
         code, final, soft = fetch_link(u)
-        if code in ("TimeoutError", "URLError"):
-            if code == "URLError":
-                time.sleep(5)  # connection refused or reset: often a short rate limit (web.archive.org)
+        if code in ("TimeoutError", "URLError", 502, 503, 504):
+            if code != "TimeoutError":
+                time.sleep(5)  # refused, reset or overloaded: often short-lived (web.archive.org)
             code, final, soft = fetch_link(u)  # one retry
         if isinstance(code, int) and 200 <= code < 400:
             # Soft 404: HTTP 200 with a "not found" page, or a redirect to the site's homepage.
@@ -145,6 +195,9 @@ def check_links(urls):
                 warn(f"link redirects scripts to a bot gate (confirm it opens in a browser): {u} -> {final}")
             elif soft:
                 err(f"link soft 404 ({soft}): {u}")
+            elif orig_path and not final_path and re.match(r"!?/\w", dest.fragment):
+                # e.g. kokkai.ndl.go.jp/txt/… -> /#/detail?minId=…: the page's scripts pick the record, so it can't be checked here
+                warn(f"link opens a page inside a script-only site (confirm it opens in a browser): {u} -> {final}")
             elif orig_path and not final_path:
                 err(f"link redirects to the site homepage (dead page?): {u} -> {final}")
             continue
@@ -152,8 +205,8 @@ def check_links(urls):
             warn(f"link {code} (bot-blocked? confirm it opens in a browser): {u}")
         elif code == "TimeoutError":
             warn(f"link {code} twice (slow or bot-blocking site? confirm it opens in a browser): {u}")
-        elif code == "URLError" and urllib.parse.urlparse(u).netloc in ARCHIVE_HOSTS:
-            # A snapshot can't go dead; failing to connect twice means the archive is down or rate-limiting.
+        elif code in ("URLError", 502, 503, 504) and urllib.parse.urlparse(u).netloc in ARCHIVE_HOSTS:
+            # A snapshot can't go dead; failing twice this way means the archive is down or rate-limiting.
             warn(f"link {code} twice: the archive is unreachable just now (re-check later): {u}")
         else:
             err(f"link {code}: {u}")
@@ -307,6 +360,12 @@ def main():
         m = re.search(r"\*\*Confidence\*\*\s*\|\s*\*\*([^*]+)\*\*", scores)
         if m and m.group(1).strip().lower() != row["confidence"]:
             err(f"report confidence {m.group(1).strip()!r} != {origin} {row['confidence']!r}")
+
+    summary = DATA / "summaries" / f"{vid}.md"
+    if summary.exists():
+        all_urls |= check_summary(summary.read_text(encoding="utf-8"), seconds(meta.get("duration")))
+    elif job.exists() and split_frontmatter(job.read_text(encoding="utf-8"))[0].get("summary") == "yes":
+        err(f"the job says 'summary: yes' but there is no {summary.relative_to(ROOT)}")
 
     if "--links" in sys.argv:
         check_links(sorted(all_urls))

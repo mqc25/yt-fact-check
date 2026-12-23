@@ -4,6 +4,7 @@ url:
 report: reviews/YYYY-MM-DD_<videoId>.md   # relative to data/
 status: submitted        # worker sets "submitted"; supervisor sets "applied" or "returned"
 submitted: YYYY-MM-DD
+summary: no              # "yes" if the dispatch prompt asked for a summary (data/summaries/<videoId>.md)
 ---
 
 # Job <videoId>

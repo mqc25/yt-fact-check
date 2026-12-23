@@ -23,6 +23,7 @@ A slow site can't hold it up: each request is abandoned after 60 s, and all rout
 For HTML pages the outbound links (in page order, with their text) go to <name>.links.txt: a footnoted
 script or citations page keeps its source URLs there. --links prints that file.
 """
+import codecs
 import gzip
 import http.client
 import http.cookiejar
@@ -59,6 +60,8 @@ BOT_WALL = re.compile(
 WALL_TEXT = re.compile(r"Checking the security of your connection|Checking your browser before accessing"
                        r"|Verify(?:ing)? (?:that )?you are (?:a )?human", re.I)
 WALL_MAX = 3000  # a longer page that merely quotes such a phrase is a real article
+# Text a page shows until its scripts load the article. Long pages can hold such a line next to the full text.
+LOADING_TEXT = re.compile(r"\bloading (?:content|article|page|story)\b|\bplease (?:enable|turn on) javascript\b", re.I)
 BOT_HOST = re.compile(r"unblock|captcha|challenge|are-you-human|validate\.perfdrive", re.I)
 
 
@@ -129,6 +132,36 @@ def http_get(url: str, accept: str = "*/*", referer: str = ""):
     return result[0]
 
 
+PACKED = re.compile(r"\b(?:gzip|br|zstd|deflate|compress)\b", re.I)  # other values ("utf-8", "none") are mistakes: nothing is packed
+
+
+def unpack(raw: bytes, encoding: str) -> bytes:
+    """Undo the compression a server used. Some use one we didn't ask for: the Wayback Machine passes on zstd or
+    Brotli when the original site did. Raises OSError if it can't, so that packed bytes are never saved as text."""
+    kind = encoding.strip().lower()
+    if kind in ("gzip", "x-gzip"):
+        return gzip.decompress(raw)
+    try:
+        if kind == "br":
+            import brotli
+            return brotli.decompress(raw)
+        if kind == "zstd":
+            import zstandard
+            out = b""
+            while raw:  # one frame at a time
+                frame = zstandard.ZstdDecompressor().decompressobj()
+                out += frame.decompress(raw)
+                if not frame.eof:
+                    raise OSError("download cut off (zstd)")
+                raw = frame.unused_data
+            return out
+    except ImportError as e:
+        raise OSError(f"compressed with {kind}, and the Python package {e.name} is missing: run scripts/setup.sh") from None
+    except (brotli.error if kind == "br" else zstandard.ZstdError) as e:
+        raise OSError(f"broken {kind} data ({e})") from None
+    raise OSError(f"compressed in a way this script can't undo ({kind})")
+
+
 def request(url: str, accept: str, referer: str):
     """One request without an overall time limit: call http_get instead."""
     url = iri_to_uri(url)
@@ -139,8 +172,8 @@ def request(url: str, accept: str, referer: str):
     try:
         with OPENER.open(req, timeout=TIMEOUT) as r:
             raw = r.read(MAX_BYTES)
-            if r.headers.get("Content-Encoding") == "gzip":
-                raw = gzip.decompress(raw)  # fails by itself if cut off; some sites state the unpacked size as the length
+            if PACKED.search(packing := r.headers.get("Content-Encoding", "")):
+                raw = unpack(raw, packing)  # fails by itself if cut off; some sites state the unpacked size as the length
             elif r.length and len(raw) < MAX_BYTES:  # bytes still owed: half a page must not pass for the whole one
                 raise OSError(f"download cut off after {len(raw)} bytes")
             final, ctype = r.geturl(), r.headers.get("Content-Type", "")
@@ -202,6 +235,25 @@ def docx_to_text(raw: bytes):
     return re.sub(r"\n\s*\n+", "\n\n", re.sub(r"[ \t]+", " ", text)).strip()
 
 
+def to_text(raw: bytes, ctype: str) -> str:
+    """Decode a page: UTF-8 if it is valid, else the character set it declares. Raises OSError if the result is garbage."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    declared = re.search(r"charset=[\"']?([\w-]+)", ctype + " " + raw[:4096].decode("latin-1"), re.I)
+    try:
+        charset = codecs.lookup(declared.group(1) if declared else "utf-8").name
+        if charset in ("iso8859-1", "ascii"):  # under any spelling
+            charset = "cp1252"  # as browsers do: pages with this label use its dashes and quotes, which Latin-1 makes invisible
+        body = raw.decode(charset, "replace")
+    except LookupError:
+        body = raw.decode("utf-8", "replace")
+    if body.count("\ufffd") > len(body) / 10:
+        raise OSError("not readable as text (binary data, or an undeclared character set)")
+    return body
+
+
 def decode(final: str, ctype: str, raw: bytes, pdf_path: Path) -> str:
     PDF_LINKS.clear()
     PAGE_LINKS.clear()
@@ -211,7 +263,7 @@ def decode(final: str, ctype: str, raw: bytes, pdf_path: Path) -> str:
         if text := docx_to_text(raw):
             return text
         raise OSError("a zip-based file that isn't a readable .docx (a spreadsheet or archive?); no text extracted")
-    body = raw.decode("utf-8", "replace")
+    body = to_text(raw, ctype)
     if "json" in ctype:
         return body
     if "xml" in ctype and "html" not in ctype:
@@ -260,6 +312,8 @@ def europe_pmc(url: str):
     if m := re.search(r"(10\.\d{4,9}/[^\s?#]+)", urllib.parse.unquote(url)):
         doi = re.sub(r"(/(full|abstract|pdf|epdf))+$", "", m.group(1)).rstrip(".")
         return f'DOI:"{doi}"'
+    if m := re.search(r"//(?:www\.)?nature\.com/articles/([\w.-]+)", url):  # its article ids are the DOI's second half
+        return f'DOI:"10.1038/{m.group(1).removesuffix(".pdf")}"'
     return None
 
 
@@ -305,6 +359,32 @@ def wayback(url: str):
 
 # ---------- driver ----------
 
+ERROR_PATH = re.compile(r"/(?:error|404|not-?found|page-?not-?found)(?:\.\w+)?/?$", re.I)
+
+
+HOME_PATH = re.compile(r"/?(?:[a-z]{2}(?:-[a-z]{2})?/?)?(?:(?:index|default|home)(?:\.\w+)?/?)?", re.I)  # "/", "/en/", "/index.html"
+
+
+def at_home(url: str) -> bool:
+    u = urllib.parse.urlsplit(url)
+    return u.path in ("", "/") and not u.query and not u.fragment  # `/#/detail?…` is a real page on some sites
+
+
+def same_site(a: str, b: str) -> bool:
+    one, two = ((urllib.parse.urlsplit(u).hostname or "").removeprefix("www.") for u in (a, b))
+    return one == two or one.endswith("." + two) or two.endswith("." + one)  # m.example.org and example.org
+
+
+def dead_end(url: str, final: str) -> str:
+    """Why `final` can't be the page asked for: a deep link that ended at its site's home page or an error page. Else ""."""
+    asked, got = urllib.parse.urlsplit(url), urllib.parse.urlsplit(final)
+    if at_home(final) and same_site(url, final) and not HOME_PATH.fullmatch(asked.path):
+        return "redirected to the site's home page"
+    if ERROR_PATH.search(got.path) and not ERROR_PATH.search(asked.path):
+        return "redirected to an error page"
+    return ""
+
+
 def slug(url: str) -> str:
     p = urllib.parse.urlparse(url)
     s = re.sub(r"[^A-Za-z0-9]+", "-", (p.netloc.replace("www.", "") + p.path).strip("/"))
@@ -329,8 +409,12 @@ def fetch(url: str, pdf_path: Path, log: list):
             again = http_get(url, referer=final)
             if "html" not in again[1]:
                 final, ctype, raw = again
+        if reason := dead_end(url, final):
+            raise Blocked(f"{reason}: {final}")
         text = decode(final, ctype, raw, pdf_path)
         log.append(f"direct: OK ({len(text)} chars)")
+        if at_home(final) and not same_site(url, final):  # a project that moved, a short link, or a dead page's new owner
+            log.append(f"note: this is the home page of another site ({final}). Check that it is the source you meant.")
         return (url if DOC_URL.search(url) and "html" not in ctype else final), "direct", text
     except Blocked as e:
         log.append(f"direct: blocked ({e})")
@@ -439,6 +523,9 @@ def main() -> None:
             print(f"  links: {links_path.relative_to(ROOT)} ({len(PAGE_LINKS)} outbound; print them with --links)")
         if body.startswith("[") and "PDF" in body[:40]:
             print("  note: " + body.strip("[]").replace("\n", "\n        "))
+        if len(body) < 3000 and LOADING_TEXT.search(body):
+            print("  note: short page with a loading message: its scripts may load the article, so the text saved is probably "
+                  "not the article. Read it before citing it; if the article is missing, open the page in a browser.")
         landing = DOC_URL.search(url) and not pdf_path.exists()  # asked for a document, got a page
         if PDF_LINKS and (landing or len(body) < 3000) and (route == "direct" or route.startswith("Wayback")):
             print("  note: " + ("a document link returned this page instead of the document. " if landing else

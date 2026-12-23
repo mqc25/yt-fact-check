@@ -122,6 +122,18 @@ h1 { font-size: 1.7rem; line-height: 1.2; letter-spacing: -.02em; margin: 0 0 8p
 .doc { padding-top: 16px; }
 .doc h1 { margin-top: 12px; }
 
+/* optional summary of what the video says */
+.jump { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.jump a { padding: 8px 14px; border: 1px solid var(--accent); border-radius: 8px; color: var(--accent); font-weight: 600; text-decoration: none; }
+.jump small { font-weight: 400; color: var(--muted); margin-left: 4px; }
+.has-summary { color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 0 7px; font-size: 11.5px; white-space: nowrap; }
+.summary { scroll-margin-top: 70px; }
+.summary > summary { cursor: pointer; font-size: 1.2rem; font-weight: 700; padding: 14px 0 6px; }
+.summary > summary .muted { font-size: .9rem; font-weight: 400; margin-left: 6px; }
+.summary .review { color: var(--accent); }  /* our note, not the video's words */
+.summary h3 { font-size: 1rem; margin: 20px 0 4px; }
+.summary a.ext[href*="&t="]::after { content: none; }
+
 /* channels */
 .channel h2 { margin: 0; font-size: 1.25rem; }
 .channel .note { margin: 12px 0 6px; }
