@@ -1,4 +1,4 @@
-"""Build the static review site into site/ from data/ (log.csv, reviews/*.md, channels.md, CALIBRATION.md) and AGENTS.md.
+"""Build the static review site into site/ from data/ (log.csv, reviews/*.md, summaries/*.md, channels.md, CALIBRATION.md) and AGENTS.md.
 
   .venv/bin/python -I scripts/build_site.py            # build once, e.g. after a review
   .venv/bin/python -I scripts/build_site.py --watch    # keep running, and rebuild whenever the data changes
@@ -100,6 +100,8 @@ def load_videos():
         if report and report.is_file():
             cur["fm"], cur["body"] = split_frontmatter(report.read_text())
         cur["claims"] = tally_claims(cur["body"])
+        summary = DATA / "summaries" / f"{vid}.md"  # optional: only when the user asked for one
+        cur["summary"] = split_frontmatter(summary.read_text())[1] if summary.is_file() else ""
         videos.append(cur)
     videos.sort(key=lambda v: (v["first_reviewed"], v["seq"]), reverse=True)
     return videos
@@ -177,6 +179,35 @@ def breakdown(v: dict) -> str:
             f' (0.40·core + 0.20·precision + 0.25·framing + 0.15·sourcing)</span></h3>{bars}</section>')
 
 
+def link_times(text: str, url: str) -> str:
+    """Turn times like [12:34] or [1:02:34] into links to that moment, written the way YouTube shows them."""
+    def link(m):
+        s = sum(int(part) * 60 ** i for i, part in enumerate(reversed(m.group(1).split(":"))))
+        shown = f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+        return f"[{shown}]({url}{'&' if '?' in url else '?'}t={s}s)"
+    return re.sub(r"\[(\d+(?::\d\d){1,2})\](?!\()", link, text)
+
+
+def video_summary(v: dict) -> str:
+    if not v["summary"]:
+        return ""
+    body = re.sub(r"^# .*$", "", v["summary"], count=1, flags=re.M)
+    found = re.search(r"^## Section by section[ \t]*$(.*?)(?=^## |\Z)", body, re.M | re.S)
+    detail = found.group(1) if found else ""
+    short = body.replace(found.group(0), "") if found else body
+
+    def show(text):
+        return md(link_times(text, v["url"])).replace("<strong>Review:</strong>", '<br><strong class="review">Review:</strong>').replace("<p><br>", "<p>")
+
+    more = ""
+    if detail.strip():  # closed at first: the short version is for deciding whether to read this
+        parts, minutes = len(re.findall(r"^### ", detail, re.M)), max(1, round(len(detail.split()) / 230))
+        more = (f'<details class="report summary" id="detail"><summary>Detailed version'
+                f' <span class="muted">{parts} parts, about {minutes} min to read</span></summary>{show(detail)}</details>')
+    return (f'<details class="report summary" id="summary" open><summary>What the video says</summary>'
+            f'{show(short)}</details>{more}')
+
+
 def build_video_page(v: dict) -> str:
     vid = v["video_id"]
     body = v["body"]
@@ -210,6 +241,7 @@ def build_video_page(v: dict) -> str:
     <div class="ai-split">AI split — script {esc(v['ai_script'])}% · voice {esc(v['ai_voice'])}% · visuals {esc(v['ai_visuals'])}%</div>
   </div>
 </section>
+{video_summary(v)}
 {breakdown(v)}
 <section class="card claims-sum"><h3>Claims checked ({v['claims']['total']})</h3>{claims_bar(v['claims'])}</section>
 <section class="card small-meta">
@@ -388,6 +420,7 @@ def snapshot() -> dict | None:
     try:
         (DATA / "log.csv").stat()
         paths = [DATA / "log.csv", DATA / "channels.md", DATA / "CALIBRATION.md", *(DATA / "reviews").glob("*.md"),
+                 *(DATA / "summaries").glob("*.md"),
                  ROOT / "AGENTS.md", Path(__file__), *ASSETS.iterdir()]
         return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in paths if p.exists()}
     except OSError:

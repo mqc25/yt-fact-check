@@ -7,6 +7,9 @@ An AI-agent workspace for fact-checking YouTube videos. Paste a link and the age
 - scores **accuracy**, **authenticity**, **novelty** and **AI-assist likelihood** with a fixed rubric;
 - logs the verdict and builds a small static website of all reviews.
 
+If a video is too long to watch, ask for a summary as well: a short version, plus a detailed one you can open that goes through the video
+part by part. Both link to each moment and note where the fact-check disagrees.
+
 Every review reads the log of past reviews first, so scoring stays consistent and calibrates over time.
 The rubric and the whole workflow are in [AGENTS.md](AGENTS.md). It works with any coding agent that can run
 shell commands and search the web.
@@ -99,6 +102,7 @@ Start your agent in this folder and paste one or more YouTube links. For each vi
 
 - `data/reviews/<date>_<videoId>.md`: the full report, with claims, sources and scores;
 - `data/jobs/<videoId>.md`: the worker's hand-off, plus the supervisor's check;
+- `data/summaries/<videoId>.md`, only if you ask for a summary (e.g. "review and summarize <link>"), also for a video reviewed earlier;
 - a row in `data/log.csv`, and updates to `data/channels.md` and `data/CALIBRATION.md`.
 
 ### Moving your reviews to another computer

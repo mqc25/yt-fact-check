@@ -57,7 +57,7 @@ for f in log.csv channels.md issues.md CALIBRATION.md reviews jobs; do
   fi
 done
 # On a fresh clone, start from the empty templates.
-mkdir -p "$DATA/reviews" "$DATA/jobs"
+mkdir -p "$DATA/reviews" "$DATA/jobs" "$DATA/summaries"
 for f in log.csv channels.md issues.md CALIBRATION.md; do
   [[ -e "$DATA/$f" ]] || { cp "$ROOT/templates/data/$f" "$DATA/$f"; echo "Created data/$f from templates/data/"; }
 done
