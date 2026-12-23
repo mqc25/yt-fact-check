@@ -8,6 +8,7 @@ Usage:
   .venv/bin/python -I scripts/frames.py <videoId> --n 10          # 10 evenly spaced frames
   .venv/bin/python -I scripts/frames.py <videoId> --at 6:10,8:48  # specific timestamps (m:ss or seconds)
   .venv/bin/python -I scripts/frames.py <videoId> --sheet         # tile the saved frames, 9 to an image (no download)
+  .venv/bin/python -I scripts/frames.py <videoId> --at 6:10 --sheet  # save those frames first, then tile everything saved
 """
 import argparse
 import subprocess
@@ -53,9 +54,9 @@ def make_sheets(cache: Path, ffmpeg: str) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("video_id")
-    ap.add_argument("--n", type=int, default=7, help="evenly spaced frames (default 7)")
+    ap.add_argument("--n", type=int, help="evenly spaced frames (default 7)")
     ap.add_argument("--at", help="comma-separated timestamps, e.g. 1:05,6:10")
-    ap.add_argument("--sheet", action="store_true", help="tile the frames already saved, 9 to an image; no download")
+    ap.add_argument("--sheet", action="store_true", help="tile the saved frames, 9 to an image; downloads only if --at or --n is given too")
     args = ap.parse_args()
 
     vid = args.video_id
@@ -65,7 +66,7 @@ def main() -> None:
     ffmpeg = str(VENV_BIN / "ffmpeg")
     if not Path(ffmpeg).exists():
         sys.exit("ffmpeg not found in .venv: run scripts/setup.sh")
-    if args.sheet:
+    if args.sheet and not args.at and args.n is None:
         make_sheets(cache, ffmpeg)
         return
 
@@ -89,7 +90,7 @@ def main() -> None:
     if args.at:
         times = [to_seconds(t) for t in args.at.split(",") if t.strip()]
     else:
-        n = max(1, args.n)
+        n = max(1, 7 if args.n is None else args.n)
         start, end = dur * 0.03, dur * 0.97  # skip the very first and last seconds
         times = [start + (end - start) * i / max(1, n - 1) for i in range(n)] if n > 1 else [dur / 2]
 
@@ -111,6 +112,8 @@ def main() -> None:
     print(f"{len(written)} frame(s) -> {frames_dir.relative_to(ROOT)}/")
     for p in written:
         print(f"  {p.relative_to(ROOT)}")
+    if args.sheet:
+        make_sheets(cache, ffmpeg)
 
 
 if __name__ == "__main__":

@@ -52,7 +52,7 @@ Contents: 1. Signals by dimension · 2. Precedents · 3. Reference values · 4. 
 - `[seed]` "Experts" with no findable affiliation or publications. Check by searching name plus field, Google Scholar, or the institution's page.
 - `[seed]` Clips cut mid-sentence or reordered, and quotes without context. Check by finding the original interview or speech.
 - `[seed]` A re-upload of another creator's video, or a channel name that imitates a known brand.
-- `[seed]` A sponsor segment with no "sponsored by" line, or affiliate links that aren't labelled.
+- `[seed]` A sponsor segment with no "sponsored by" line, or affiliate links that aren't labelled (also when they lead to the creator's own products).
 
 ### Novelty: how to judge what's "already covered"
 - **Habit:** before scoring, search "<topic> explained" on YouTube and the web. Note the 2–3 best existing treatments in §4.
@@ -128,6 +128,14 @@ Use this to score novelty and to spot repeated myths. One block per topic, added
   label naming the outlet, counts as a credit for third-party footage.
 - **v4 clarification (no version change):** for `acc_sourcing`, main claims derived on screen from checkable inputs, or measured by the
   creator with method and data shown, count as credited. With otherwise credited claims they give a 4 if they cover most main claims.
+- **v4 clarification (no version change):** an undisclosed synthetic narrator costs no authenticity points, even when it speaks in the first
+  person; it counts only under AI-assist. The −2 stays for synthetic faces or footage shown as real, and for fake quotes or interviews.
+- **v4 clarification (no version change):** general claims in viewer comments that the host reads out uncorrected count like the host's own; a
+  commenter's personal story is ❓ unless documents are shown.
+- **v4 clarification (no version change):** figures in a film or TV clip used as evidence count like an interviewee's. Text taken nearly word for word
+  from an unnamed source counts under sourcing (no 5) and novelty, not authenticity.
+- **v4 clarification (no version change):** unlabelled AI-made illustrations cost no authenticity points when the video doesn't present them as a real
+  person, event or piece of evidence. Note them in the report and count them under `ai_visuals`.
 
 ## 6. Verdict-rule disagreements
 
