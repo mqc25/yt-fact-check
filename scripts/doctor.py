@@ -62,6 +62,8 @@ def main() -> None:
             report(bool(v), f"{label} ({why})", v[:60] or "missing: run scripts/setup.sh")
         r = run([str(py), "-I", "-c", "import markdown; print(markdown.__version__)"])
         report(r.returncode == 0, "Markdown (site builder)", r.stdout.strip() or "missing: run scripts/setup.sh")
+        r = run([str(py), "-I", "-c", "import brotli, zstandard; print(zstandard.__version__)"])
+        report(r.returncode == 0, "Brotli + zstandard (compressed pages in fetch_source.py)", r.stdout.strip() or "missing: run scripts/setup.sh")
         r = run([str(py), "-I", "-c", "import torch, transformers as t; print(torch.__version__, t.__version__, "
                  "'on ' + torch.cuda.get_device_name() if torch.cuda.is_available() else 'on the processor')"])
         report(r.returncode == 0, "torch + transformers (scripts/voice_check.py)",

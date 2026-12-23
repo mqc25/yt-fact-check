@@ -131,12 +131,13 @@ def http_get(url: str, accept: str = "*/*", referer: str = ""):
     return result[0]
 
 
+PACKED = re.compile(r"\b(?:gzip|br|zstd|deflate|compress)\b", re.I)  # other values ("utf-8", "none") are mistakes: nothing is packed
+
+
 def unpack(raw: bytes, encoding: str) -> bytes:
     """Undo the compression a server used. Some use one we didn't ask for: the Wayback Machine passes on zstd or
     Brotli when the original site did. Raises OSError if it can't, so that packed bytes are never saved as text."""
     kind = encoding.strip().lower()
-    if kind in ("", "identity"):
-        return raw
     if kind in ("gzip", "x-gzip"):
         return gzip.decompress(raw)
     try:
@@ -157,7 +158,7 @@ def unpack(raw: bytes, encoding: str) -> bytes:
         raise OSError(f"compressed with {kind}, and the Python package {e.name} is missing: run scripts/setup.sh") from None
     except (brotli.error if kind == "br" else zstandard.ZstdError) as e:
         raise OSError(f"broken {kind} data ({e})") from None
-    raise OSError(f"compressed in an unknown way ({kind})")
+    raise OSError(f"compressed in a way this script can't undo ({kind})")
 
 
 def request(url: str, accept: str, referer: str):
@@ -170,7 +171,7 @@ def request(url: str, accept: str, referer: str):
     try:
         with OPENER.open(req, timeout=TIMEOUT) as r:
             raw = r.read(MAX_BYTES)
-            if packing := r.headers.get("Content-Encoding", ""):
+            if PACKED.search(packing := r.headers.get("Content-Encoding", "")):
                 raw = unpack(raw, packing)  # fails by itself if cut off; some sites state the unpacked size as the length
             elif r.length and len(raw) < MAX_BYTES:  # bytes still owed: half a page must not pass for the whole one
                 raise OSError(f"download cut off after {len(raw)} bytes")
@@ -240,8 +241,11 @@ def to_text(raw: bytes, ctype: str) -> str:
     except UnicodeDecodeError:
         pass
     declared = re.search(r"charset=[\"']?([\w-]+)", ctype + " " + raw[:4096].decode("latin-1"), re.I)
+    charset = declared.group(1).lower() if declared else "utf-8"
+    if charset in ("iso-8859-1", "latin-1", "latin1", "us-ascii", "ascii"):
+        charset = "cp1252"  # as browsers do: pages with this label use its dashes and quotes, which Latin-1 makes invisible
     try:
-        body = raw.decode(declared.group(1) if declared else "utf-8", "replace")
+        body = raw.decode(charset, "replace")
     except LookupError:
         body = raw.decode("utf-8", "replace")
     if body.count("\ufffd") > len(body) / 10:
@@ -357,12 +361,25 @@ def wayback(url: str):
 ERROR_PATH = re.compile(r"/(?:error|404|not-?found|page-?not-?found)(?:\.\w+)?/?$", re.I)
 
 
+HOME_PATH = re.compile(r"/?(?:[a-z]{2}(?:-[a-z]{2})?/?)?(?:(?:index|default|home)(?:\.\w+)?/?)?", re.I)  # "/", "/en/", "/index.html"
+
+
+def at_home(url: str) -> bool:
+    u = urllib.parse.urlsplit(url)
+    return u.path in ("", "/") and not u.query and not u.fragment  # `/#/detail?…` is a real page on some sites
+
+
+def same_site(a: str, b: str) -> bool:
+    one, two = ((urllib.parse.urlsplit(u).hostname or "").removeprefix("www.") for u in (a, b))
+    return one == two
+
+
 def dead_end(url: str, final: str) -> str:
-    """Why `final` can't be the page asked for: a deep link that ended at the site's home page or an error page. Else ""."""
+    """Why `final` can't be the page asked for: a deep link that ended at its site's home page or an error page. Else ""."""
     asked, got = urllib.parse.urlsplit(url), urllib.parse.urlsplit(final)
-    if asked.path in ("", "/"):
+    if HOME_PATH.fullmatch(asked.path):
         return ""
-    if got.path in ("", "/") and not got.query and not got.fragment:  # `/#/detail?…` is a real page on some sites
+    if at_home(final) and same_site(url, final):
         return "redirected to the site's home page"
     if ERROR_PATH.search(got.path) and not ERROR_PATH.search(asked.path):
         return "redirected to an error page"
@@ -397,6 +414,8 @@ def fetch(url: str, pdf_path: Path, log: list):
             raise Blocked(f"{reason}: {final}")
         text = decode(final, ctype, raw, pdf_path)
         log.append(f"direct: OK ({len(text)} chars)")
+        if at_home(final) and not same_site(url, final):  # a project that moved, a short link, or a dead page's new owner
+            log.append(f"note: this is the home page of another site ({final}). Check that it is the source you meant.")
         return (url if DOC_URL.search(url) and "html" not in ctype else final), "direct", text
     except Blocked as e:
         log.append(f"direct: blocked ({e})")

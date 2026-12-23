@@ -109,11 +109,15 @@ def check_summary(text, length):
     before = len(errors)
     body = split_frontmatter(text)[1]
     for name in SUMMARY_SECTIONS:
-        if not section(body, name).strip():
+        # The exact heading: the site looks for "Section by section" to show it as the detailed version.
+        if not re.search(rf"^## {name}[ \t]*$", body, re.M) or not section(body, name).strip():
             err(f"summary: section '## {name}' is missing or empty")
-    for line in section(body, "Main points").splitlines():
-        if line.startswith("- ") and not TIME_RE.search(line):
-            err(f"summary: main point without a time like [12:34]: {line[:60]}")
+    points = re.split(r"^(?=(?:[-*+]|\d+[.)]) )", section(body, "Main points"), flags=re.M)[1:]
+    if not points:
+        err("summary: '## Main points' has no list of points")
+    for point in points:  # with its wrapped lines, but a time in our own note doesn't count
+        if not TIME_RE.search(point.split("**Review:**")[0]):
+            err(f"summary: main point without a time like [12:34]: {point.splitlines()[0][:60]}")
     for t in TIME_RE.findall(body):
         if length and seconds(t) > length:
             err(f"summary: [{t}] is after the end of the video")

@@ -82,7 +82,7 @@ The workspace runs as a **supervisor** plus **one fact-checker worker per link**
 
 | Files | Written by |
 |---|---|
-| `cache/<id>/`, `data/reviews/<date>_<id>.md`, `data/jobs/<id>.md`, `data/summaries/<id>.md` (if asked for) | worker (its own video only) |
+| `cache/<id>/`, `data/reviews/<date>_<id>.md`, `data/jobs/<id>.md`, `data/summaries/<id>.md` (if asked for, or already there) | worker (its own video only) |
 | `data/log.csv`, `data/channels.md`, `data/CALIBRATION.md`, `data/issues.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `templates/`, `scripts/`, `.claude/`, `site/` | supervisor only |
 
 Workers can run in parallel because they never touch shared files. The supervisor merges one job at a time.
@@ -151,7 +151,7 @@ the job's `## Supervisor review`, since the check isn't independent.
 `cache/`, and write the summary as in the Worker procedure's Summary step, using the existing report for the **Review:** notes (a worker
 or the supervisor can do it). Then run `check_review.py <id>`, check the summary as in step 2.2, rebuild the site and release the claim.
 The scores, the log and the job stay as they are. A user who wants only a summary of a new video gets it in the chat and in
-`data/summaries/<id>.md`; say that nothing in it was fact-checked. It has no page on the site until the video is reviewed.
+`data/summaries/<id>.md`; say that nothing in it was fact-checked, and release the claim. It has no page on the site until the video is reviewed.
 
 If the user disagrees with a verdict, or later evidence shows it was wrong: add a revision row
 to `data/log.csv` with the same `video_id`, `revision` + 1, and a note. Record the lesson in `data/CALIBRATION.md`.
@@ -159,7 +159,7 @@ Hold the merge lock (step 3) for these edits too.
 
 ## Worker procedure (what each fact-checker does for its one link)
 
-You write **only** `cache/<id>/`, `data/reviews/<today>_<id>.md`, `data/jobs/<id>.md` and, if asked for, `data/summaries/<id>.md`. **Never edit** shared files
+You write **only** `cache/<id>/`, `data/reviews/<today>_<id>.md`, `data/jobs/<id>.md` and, if asked for or already there, `data/summaries/<id>.md`. **Never edit** shared files
 (see Roles), even if a script or rule blocks you: record it as an issue instead. Other workers may be running
 at the same time, and the supervisor serialises all shared-file changes. Leave leftover files in `cache/` alone: it is
 disposable, and a delete command can be blocked by a safety check.
@@ -246,8 +246,9 @@ disposable, and a delete command can be blocked by a safety check.
    `iea.blob.core.windows.net` PDFs, DOJ releases through Reuters/AP). Use Python `re` or `--find` for context
    searches: some `grep` builds (ugrep) reject bounded repeats like `.{0,150}`.
 5. **Score** using the rubric below (calculate `accuracy` and the verdict with the formulas; show the arithmetic in the report), then write `data/reviews/<date>_<id>.md` from the template.
-6. **Summary: only if the dispatch prompt asks for one.** Write `data/summaries/<id>.md` from `templates/summary.md`, for someone who won't
-   watch the video:
+6. **Summary: only if the dispatch prompt asks for one.** If `data/summaries/<id>.md` already exists, though, always bring its **Review:** notes
+   in line with your findings: the site will show it, and a missing note reads as agreement. To make one,
+   use `templates/summary.md` and write for someone who won't watch the video:
    - Say what the video says, not what you think of it. Work from the whole transcript, not from the claims table: the claims are the
      checkable parts, which are often not the main ones.
    - Credit views to the person who holds them ("the guest argues…"), and keep their hedges ("probably", "my guess"). Auto-captions have

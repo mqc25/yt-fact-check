@@ -3,9 +3,19 @@
   const dataEl = document.getElementById("data");
   if (dataEl) initIndex(JSON.parse(dataEl.textContent));
   decorateReport();
+  openTarget();
+  window.addEventListener("hashchange", openTarget);
+  document.querySelectorAll(".jump a").forEach((a) => a.addEventListener("click", () => openTarget(a.hash)));
   if (location.protocol.startsWith("http")) {
     setInterval(refresh, 15000);
     document.addEventListener("visibilitychange", refresh);
+  }
+
+  // Open the summary box that a link points to: browsers scroll to a closed one without opening it.
+  function openTarget(hash) {
+    const id = (typeof hash === "string" ? hash : location.hash).slice(1);
+    const box = /^(summary|detail)$/.test(id) && document.getElementById(id);
+    if (box) box.open = true;
   }
 
   // Reload an open page when the server has a newer one (the site is rebuilt when the review data changes).
@@ -75,7 +85,7 @@
           <img src="https://i.ytimg.com/vi/${esc(it.id)}/mqdefault.jpg" alt="" loading="lazy">
           <div>
             <h3>${esc(it.title)}</h3>
-            <div class="sub">${esc(it.channel)} · ${esc(it.upload)} · ${esc(it.duration)} · ${esc(it.topic)}</div>
+            <div class="sub">${esc(it.channel)} · ${esc(it.upload)} · ${esc(it.duration)} · ${esc(it.topic)}${it.summary ? ' <span class="has-summary">Summary</span>' : ""}</div>
             <div class="note">${esc(it.note)}</div>
           </div>
           <div class="right">

@@ -188,23 +188,40 @@ def link_times(text: str, url: str) -> str:
     return re.sub(r"\[(\d+(?::\d\d){1,2})\](?!\()", link, text)
 
 
+def split_summary(text: str) -> tuple[str, str]:
+    """A summary's short version and its detailed one ("Section by section")."""
+    body = re.sub(r"^# .*$", "", text, count=1, flags=re.M)
+    found = re.search(r"^## Section by section[ \t]*$(.*?)(?=^## |\Z)", body, re.M | re.S)
+    return (body.replace(found.group(0), ""), found.group(1)) if found else (body, "")
+
+
+def reading_minutes(text: str) -> int:
+    return max(1, round(len(text.split()) / 230))
+
+
+def summary_buttons(v: dict) -> str:
+    """Links at the top of the page to the two versions; app.js opens the one that is clicked."""
+    if not v["summary"]:
+        return ""
+    versions = zip(("summary", "detail"), ("Short summary", "Detailed summary"), split_summary(v["summary"]))
+    return '<div class="jump">' + "".join(
+        f'<a href="#{target}">{label} <small>{reading_minutes(text)} min read</small></a>' for target, label, text in versions if text.strip()) + "</div>"
+
+
 def video_summary(v: dict) -> str:
     if not v["summary"]:
         return ""
-    body = re.sub(r"^# .*$", "", v["summary"], count=1, flags=re.M)
-    found = re.search(r"^## Section by section[ \t]*$(.*?)(?=^## |\Z)", body, re.M | re.S)
-    detail = found.group(1) if found else ""
-    short = body.replace(found.group(0), "") if found else body
+    short, detail = split_summary(v["summary"])
 
     def show(text):
         return md(link_times(text, v["url"])).replace("<strong>Review:</strong>", '<br><strong class="review">Review:</strong>').replace("<p><br>", "<p>")
 
     more = ""
     if detail.strip():  # closed at first: the short version is for deciding whether to read this
-        parts, minutes = len(re.findall(r"^### ", detail, re.M)), max(1, round(len(detail.split()) / 230))
-        more = (f'<details class="report summary" id="detail"><summary>Detailed version'
+        parts, minutes = len(re.findall(r"^### ", detail, re.M)), reading_minutes(detail)
+        more = (f'<details class="report summary" id="detail"><summary>Detailed summary'
                 f' <span class="muted">{parts} parts, about {minutes} min to read</span></summary>{show(detail)}</details>')
-    return (f'<details class="report summary" id="summary" open><summary>What the video says</summary>'
+    return (f'<details class="report summary" id="summary" open><summary>Short summary</summary>'
             f'{show(short)}</details>{more}')
 
 
@@ -212,6 +229,7 @@ def build_video_page(v: dict) -> str:
     vid = v["video_id"]
     body = v["body"]
     body = re.sub(r"^# .*$", "", body, count=1, flags=re.M)  # title shown in header
+    body = re.sub(r"^## Summary[ \t]*$", "## Review in brief", body, count=1, flags=re.M)  # not to be mistaken for the video's summary
     rendered = md(body)
     hist_rows = "".join(
         f"<tr><td>{esc(h['revision'])}</td><td>{esc(h['date_reviewed'])}</td>"
@@ -239,6 +257,7 @@ def build_video_page(v: dict) -> str:
       {score_tile('AI-assist', v['ai_overall'], kind='ai')}
     </div>
     <div class="ai-split">AI split — script {esc(v['ai_script'])}% · voice {esc(v['ai_voice'])}% · visuals {esc(v['ai_visuals'])}%</div>
+    {summary_buttons(v)}
   </div>
 </section>
 {video_summary(v)}
@@ -271,6 +290,7 @@ def build_index(videos) -> str:
             "nov": num(v["novelty"]), "ai": num(v["ai_overall"]), "verdict": v["verdict"],
             "vclass": verdict_class(v["verdict"]), "conf": v["confidence"], "note": v["note"],
             "rev": v["revision"], "claims": v["claims"], "rubric": v.get("rubric", ""),
+            "summary": bool(v["summary"]),
             "subs": {k: num(v.get(k)) for k, _ in SUBS},
         }
         for v in videos
