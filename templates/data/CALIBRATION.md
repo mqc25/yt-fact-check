@@ -37,6 +37,9 @@ Contents: 1. Signals by dimension · 2. Precedents · 3. Reference values · 4. 
 - `[seed]` Only one side of a debated question is shown, with no mention that it's debated.
 - `[seed]` **A share compared only with its starting year, leaving out a higher peak in between** ("35% to almost 37%, more
   dependent than ever before"). Read the whole series, including the video's own chart: the endpoints can be right and the superlative wrong.
+- `[seed]` **Survivorship bias: lessons drawn only from the winners.** When a video finds what successful cases share and recommends it, ask whether
+  failing cases had it too, and look for one in the video's own evidence. If the video never addresses it, that is a missing caveat on a
+  main point. It leaves the advice unproven, not false.
 
 ### Accuracy · sourcing: what counts as checkable
 - `[seed]` On-screen citations that are too small or too brief to read count only if the paper can be identified from them.
@@ -136,6 +139,8 @@ Use this to score novelty and to spot repeated myths. One block per topic, added
   from an unnamed source counts under sourcing (no 5) and novelty, not authenticity.
 - **v4 clarification (no version change):** unlabelled AI-made illustrations cost no authenticity points when the video doesn't present them as a real
   person, event or piece of evidence. Note them in the report and count them under `ai_visuals`.
+- **v4 clarification (no version change):** every review runs the **Bias check** in `AGENTS.md` (under `acc_framing`) on the video's main points and
+  reports it in `## Bias check`. It adds no new deduction: a bias found is scored by the existing framing test, once.
 
 ## 6. Verdict-rule disagreements
 

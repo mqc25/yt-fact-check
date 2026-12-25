@@ -39,7 +39,7 @@ consistent and gets better over time.
 | `scripts/apply_job.py` | Supervisor only: re-checks a job, appends its log row, marks it applied, rebuilds the site. |
 | `scripts/selftest.py` | Offline tests of the scoring rules, review check, merge, locks, site build and source reader, in a temporary copy that never touches `data/`. `.github/workflows/ci.yml` runs them on GitHub for every pull request and push to `main`. Run them after changing a script; when the rubric changes, update its expected scores too. |
 | `requirements.txt` + `scripts/setup.sh` | Pinned Python dependencies (yt-dlp, deno, Markdown, a bundled ffmpeg) and the script that installs them into `.venv/`. `requirements-audio.txt` (CPU PyTorch, transformers) is the optional extra for `voice_check.py`, installed with `scripts/setup.sh --audio`; `requirements-audio-gpu.txt` is the same for an NVIDIA GPU (`--audio-gpu`; setup in README.md). Keep the versions in the two files in step. The model weights go to `.models/` (git-ignored). |
-| `docker/` | Runs the scripts in a container on a Windows PC (setup in README.md). There, run the `.venv/bin/...` commands from Git Bash: they are wrappers that run inside the container. |
+| `docker/` | Runs the scripts in a container on a Windows PC (setup in README.md). There, run the `.venv/bin/...` commands from Git Bash: they are wrappers that run inside the container. For your own Python helpers outside it, first `export PYTHONUTF8=1`, or non-ASCII text fails. |
 | `cache/` | Raw downloads. Can be deleted and fetched again. |
 | `scripts/build_site.py` + `scripts/site_assets/` | Generates the website into `site/`. With `--watch` it keeps running and rebuilds whenever the data changes, also when another computer changed it. |
 | `scripts/site_service.sh` | `install` / `remove` / `status`: runs that watcher in the background (Linux with systemd), for a web server that serves `site/`. The user's choice: don't install it unasked. |
@@ -122,6 +122,7 @@ the job's `## Supervisor review`, since the check isn't independent.
       - every **❌** and every **core 🟡**: open the cited source and confirm it says what the report says;
       - **2 more claims at random**, at least one of them ✅;
       - **consistency**: is the same kind of evidence scored the same way as in earlier `data/log.csv` rows?
+      - **the bias check**: ask its questions yourself about the main points. Is a bias missing, or claimed without a named case or fact?
       - **AI-assist and authenticity**: do the listed signals justify the band and the deductions?
       - **the summary**, if there is one: check it against the transcript at the times given: "In short", every main point, and the detailed
         version. Is it what the speaker said, credited to the right person, with their own caveats? Is an important part missing or vague?
@@ -245,7 +246,7 @@ disposable, and a delete command can be blocked by a safety check.
    fallback or another source. Other known copies are in `data/CALIBRATION.md` §7 (e.g. IEA reports as
    `iea.blob.core.windows.net` PDFs, DOJ releases through Reuters/AP). Use Python `re` or `--find` for context
    searches: some `grep` builds (ugrep) reject bounded repeats like `.{0,150}`.
-5. **Score** using the rubric below (calculate `accuracy` and the verdict with the formulas; show the arithmetic in the report), then write `data/reviews/<date>_<id>.md` from the template.
+5. **Score** using the rubric below. Run its **Bias check** on the main points first, and fill in the report's `## Bias check`. Then score (calculate `accuracy` and the verdict with the formulas; show the arithmetic in the report), then write `data/reviews/<date>_<id>.md` from the template.
 6. **Summary: only if the dispatch prompt asks for one.** If `data/summaries/<id>.md` already exists, though, always bring its **Review:** notes
    in line with your findings: the site will show it, and a missing note reads as agreement. To make one,
    use `templates/summary.md` and write for someone who won't watch the video:
@@ -322,6 +323,7 @@ Tag each row of the claims table first (✅ / 🟡 / ❌ / ❓, core or minor). 
 **`acc_precision`: are the numbers, dates, names and quantities right?**
 - A **minor slip** is off by less than 2×, a date off by under about 10%, or loose wording of a number.
 - A **major error** is off by 2× or more, the wrong order of magnitude, the wrong unit or sign, or the wrong person or event.
+- A name misspoken once, in a passage that otherwise names the subject correctly, is a minor slip. A wrong quantity counts as spoken, even if the graphic is right.
 
 | Score | Test |
 |---|---|
@@ -343,6 +345,29 @@ Figures in a film or TV clip that the video uses as evidence count too.
 | 3 | One overstatement or missing caveat **on a main point** that would leave a casual viewer with a wrong idea |
 | 2 | Systematic exaggeration, one-sided evidence, or treating correlation as cause on main points |
 | 1 | Framing built to mislead: cherry-picked, out-of-context quotes, conspiratorial |
+
+**Bias check (every review).** Before scoring framing, ask these questions about each main point, above all about its causes, lessons and predictions:
+
+| Bias | Ask |
+|---|---|
+| Survivorship | Lessons from winners only: did failing cases do the same thing? |
+| Cherry-picking | Would another start year, place, measure or example change the conclusion? |
+| One-sided evidence (what confirmation bias looks like from outside) | What is the strongest evidence against the point, and does the video mention it? |
+| Correlation as cause | Could something else cause both, could the cause run the other way, or did several things change at once? |
+| Unrepresentative sample | Who was studied or asked, who was left out, and is the result stretched to everyone? |
+| Anecdote or vivid case | Is one memorable story standing in for how common something is? |
+| Missing base rate | Out of how many, and compared with what is normal? |
+| Regression to the mean | Was the starting point an unusual high or low that would have moved back anyway? |
+| Hindsight or outcome bias | Is a past result called obvious, or a decision judged by its result instead of what was known then? |
+| Single study | Do reviews or later studies agree, or is one striking result carrying the point? |
+| Interested source | Does the person or body quoted gain from the claim, and does the video say so? |
+| False balance | Is a fringe view presented as equal to a well-supported one? |
+
+- Look for the counterexample in the video's own evidence first, then in the sources already opened for the claims.
+- Count a bias only if you can name the missing case, fact or comparison, with a link or timestamp. "Could be biased" is not a finding, and "none found" is a valid result.
+- Describe what the video does, not the creator's motives.
+- Score it with the framing test above: a side point fits a 4, a main point that would leave a casual viewer with a wrong idea a 3, one-sided evidence throughout
+  the main points a 2. Score one fault once, even if several names fit it. A bias leaves a claim unproven, not false: a ❌ still needs evidence that the claim is wrong.
 
 **`acc_sourcing`: could a viewer check the claims?**
 | Score | Test |

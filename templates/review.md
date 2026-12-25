@@ -38,6 +38,11 @@ evidence: []        # e.g. [transcript, description, oembed, web-search, browser
 |---|---|---|---|---|
 | 1 | | core/minor | ✅/🟡/❌/❓ | [Label](https://…) · [Label 2](https://…) and a one-line reason. Every row needs a link, or "**No source found**". |
 
+## Bias check
+
+(Go through the Bias check table in `AGENTS.md`. List only what you found: the bias, the main point with its timestamp, the missing case or fact with a link, and
+its effect on framing. Otherwise: "None found", and which main points you tested.)
+
 ## Authenticity notes
 
 ## Novelty notes
