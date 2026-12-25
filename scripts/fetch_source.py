@@ -93,7 +93,7 @@ class Blocked(Exception):
 OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 DOC_URL = re.compile(r"\.pdf(?:$|[?#])|/pdf/?(?:$|[?#])|/stream/|/download\b|/bitstream/", re.I)
 DOC_LINK = re.compile(DOC_URL.pattern + r"|\.docx?(?:$|[?#])|/doi/e?pdf/|/pdf/\d|/viewcontent\.cgi", re.I)  # more forms, for links on a page
-ARTICLE_META = re.compile(rb"<meta\b[^>]*citation_(?:title|pdf_url)\b", re.I)  # the page describes one paper, for search engines
+ARTICLE_META = re.compile(rb"<meta\b[^<>]*citation_(?:title|pdf_url)\b", re.I)  # the page describes one paper, for search engines
 
 
 def iri_to_uri(url: str) -> str:
@@ -398,6 +398,9 @@ def moved_note(url: str, final: str) -> str:
     if DOC_URL.search(url):
         return "" if PDF_LINKS else f"note: a document link ended at a web page on another site {check}"  # with links, main() lists them
     asked, got = urllib.parse.urlsplit(url), urllib.parse.urlsplit(final)
+    name = asked.path.strip("/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    if name and name in got.path:  # the same page at a new address, such as a blog that moved
+        return ""
     if got.path.strip("/").count("/") < asked.path.strip("/").count("/") and not got.query and not re.search(r"\d", got.path):
         return f"note: a deep link ended at what may be a front page of another site {check}"
     return ""
@@ -430,7 +433,8 @@ def fetch(url: str, pdf_path: Path, log: list):
         if reason := dead_end(url, final):
             raise Blocked(f"{reason}: {final}")
         text = decode(final, ctype, raw, pdf_path)
-        is_page = "html" in ctype or raw.lstrip()[:15].lower().startswith((b"<!doctype", b"<html"))  # as decode() tells
+        is_page = (not raw.startswith((b"%PDF-", b"PK\x03\x04"))  # as decode() tells: some servers label a PDF as HTML
+                   and ("html" in ctype or raw.lstrip()[:15].lower().startswith((b"<!doctype", b"<html"))))
         if (DOC_URL.search(url) and is_page and not same_site(url, final) and len(text) < 3000
                 and not PDF_LINKS and not ARTICLE_META.search(raw)):
             # An archive that moved sends every old PDF link to its new front page: an older copy may still have the document.

@@ -506,12 +506,16 @@ class SourceReader(unittest.TestCase):
         self.mod.wayback = lambda url: ("https://web.archive.org/web/2026/x", "https://web.archive.org/web/2026id_/x", "Wayback Machine snapshot")
         asked, moved = "https://old.example/v1/p1.pdf", "https://new.example/journals/"
         short = b"<html><p>" + b"Browse our journals. " * 40 + b"</p>"
-        has_document = (b'<a href="/p1.pdf">Paper</a>', b"<a href='/p1.pdf'>Paper</a>", b"<a href=/p1.pdf>Paper</a>", b'<a href="/doi/pdf/10.1/2">Paper</a>',
+        has_document = (b'<a href="/p1.pdf">Paper</a>', b"<a href='/p1.pdf'>Paper</a>", b"<a href=/p1.pdf>Paper</a>", b'<a href="/doi/epdf/a.b/c">Paper</a>', b'<a href="/pdf/2101.00001v2">Paper</a>',
+                        b'<a href="/p1.docx">Paper</a>', b'<meta name="citation_pdf_url" content="/x">',
                         b'<a href="/cgi/viewcontent.cgi?article=1">Paper</a>', b'<meta name="citation_title" content="Paper">')
         # kept, with a warning if it may be the wrong page: it has the document, is long, is on the same site, or no document was asked for
         for url, final, page, kept, warned in ((asked, moved, short, False, False), *((asked, moved, short + d, True, b"<meta" in d) for d in has_document),
                                                (asked, moved, short + b"<p>" + b"Full text. " * 400, True, True), (asked, "https://old.example/v1/p1", short, True, False),
-                                               ("https://old.example/node/12", moved, short, True, True), ("https://old.example/a/b", "https://new.example/n/b/c", short, True, False)):
+                                               ("https://old.example/node/12", moved, short, True, True), ("https://old.example/a/b", "https://new.example/n/m/c", short, True, False),
+                                               ("https://old.example/a/b", "https://new.example/story-12", short, True, False),
+                                               ("https://old.example/a/b", "https://new.example/story?id=x", short, True, False),
+                                               ("https://old.example/2012/05/why-ravens-ant.html", "https://new.example/why-ravens-ant/", short, True, False)):
             self.mod.http_get = lambda url, *a, **k: (final, "text/html", page) if "archive" not in url else (url, "text/html", story)
             log = []
             cite, _, text = self.mod.fetch(url, Path(os.devnull), log)
@@ -520,6 +524,19 @@ class SourceReader(unittest.TestCase):
                 self.assertEqual(any("Check that it is the source" in line for line in log), warned, log)
         self.mod.http_get = lambda url, *a, **k: (moved, "", short) if "archive" not in url else (url, "text/html", story)
         self.assertIn("The real paper.", self.mod.fetch(asked, Path(os.devnull), [])[2])  # no type header: told by its content
+        self.mod.http_get = lambda url, *a, **k: (moved, "", short + has_document[0])
+        self.assertEqual(self.mod.fetch(asked, Path(os.devnull), [])[0], moved)  # cite the page that was read
+
+    def test_a_moved_pdf_is_read_whatever_its_type_header_says(self):
+        self.mod.pdf_to_text = lambda raw, path: "[Scanned PDF]"
+        self.mod.wayback = lambda url: None
+        asked = "https://old.example/v1/p1.pdf"
+        for ctype in ("application/pdf", "text/html"):
+            self.mod.http_get = lambda url, *a, **k: ("https://cdn.example/files/x", ctype, b"%PDF-1.4 scan")
+            log = []
+            with self.subTest(ctype):
+                self.assertEqual(self.mod.fetch(asked, Path(os.devnull), log), (asked, "direct", "[Scanned PDF]"), log)
+                self.assertFalse([line for line in log if "Check that it is" in line], log)
 
     def test_a_refused_pages_links_are_not_saved_with_the_abstract(self):
         page = b'<html><p>' + b"Browse our journals. " * 40 + b'</p><a href="https://new.example/shop">Shop</a></html>'
