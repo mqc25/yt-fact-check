@@ -32,11 +32,6 @@ Contents: 1. Signals by dimension · 2. Precedents · 3. Reference values · 4. 
 
 ### Accuracy · framing: red flags for overstatement
 - `[seed]` Hype words: "lying to us", "everything you knew is wrong", "scientists baffled", "the secret to", "finally proven", "cure", "destroys".
-- `[seed]` Numbers without a denominator, or missing a baseline or comparison group.
-- `[seed]` One anecdote or one case standing in for a trend. Correlation presented as cause.
-- `[seed]` Only one side of a debated question is shown, with no mention that it's debated.
-- `[seed]` **A share compared only with its starting year, leaving out a higher peak in between** ("35% to almost 37%, more
-  dependent than ever before"). Read the whole series, including the video's own chart: the endpoints can be right and the superlative wrong.
 
 ### Accuracy · sourcing: what counts as checkable
 - `[seed]` On-screen citations that are too small or too brief to read count only if the paper can be identified from them.
@@ -46,6 +41,18 @@ Contents: 1. Signals by dimension · 2. Precedents · 3. Reference values · 4. 
 - Most main claims derived step by step from checkable inputs, backed by the creator's own measurements shown with their method and
   data, or otherwise credited = **4**, even with no sources named. Sums built on unsourced figures ("let's say…" included, when the
   conclusion is about the real world), and figures that are only stated, don't count.
+
+### Balance: what gets left out, and how evidence is picked
+Rubric v5 split this from framing. Scores quoted in entries from before v5 were framing scores: the same level means the same here (side point = 4, main point = 3).
+
+- `[seed]` Numbers without a denominator, or missing a baseline or comparison group.
+- `[seed]` One anecdote or one case standing in for a trend. Correlation presented as cause.
+- `[seed]` Only one side of a debated question is shown, with no mention that it's debated.
+- `[seed]` **A share compared only with its starting year, leaving out a higher peak in between** ("35% to almost 37%, more
+  dependent than ever before"). Read the whole series, including the video's own chart: the endpoints can be right and the superlative wrong.
+- `[seed]` **Survivorship bias: lessons drawn only from the winners.** When a video finds what successful cases share and recommends it, ask whether
+  failing cases had it too, and look for one in the video's own evidence. It counts once you can name a failing case that had it. The advice is then
+  unproven, not false.
 
 ### Authenticity: deception signals and how to check
 - `[seed]` Footage presented as original but found elsewhere. Check by reverse image search on thumbnails or key frames (Google Lens, TinEye).
@@ -136,6 +143,12 @@ Use this to score novelty and to spot repeated myths. One block per topic, added
   from an unnamed source counts under sourcing (no 5) and novelty, not authenticity.
 - **v4 clarification (no version change):** unlabelled AI-made illustrations cost no authenticity points when the video doesn't present them as a real
   person, event or piece of evidence. Note them in the report and count them under `ai_visuals`.
+- **v4 clarification (no version change):** a name misspoken once, in a passage that otherwise names the subject correctly, is a minor slip. A wrong
+  quantity counts as spoken, even if the graphic is right.
+- **v5:** new **Balance** score (1–5), beside accuracy and not part of its formula: what the video leaves out and how it picked its evidence, found with
+  the 12 questions of the Bias check. Framing now covers only hype, overstatement and dropped hedges. The verdict treats balance as it treats framing
+  (3 = at best Mostly reliable, 2 or lower = Misleading). A claim's mark depends on its wording alone. Older rows leave balance blank; their
+  framing scores include one-sided evidence.
 
 ## 6. Verdict-rule disagreements
 

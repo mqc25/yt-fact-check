@@ -5,7 +5,7 @@ Humans: start with [README.md](README.md).
 
 This folder is for fact-checking YouTube videos. The user pastes one or more links. The supervisor (the agent
 session the user talks to) gives each link to a fact-checker worker, which reviews the video for **accuracy,
-authenticity, novelty and AI-assist likelihood**. The supervisor then checks the work and logs the verdict.
+balance, authenticity, novelty and AI-assist likelihood**. The supervisor then checks the work and logs the verdict.
 The log is the memory of this project. Every new review reads it first, so judgment stays
 consistent and gets better over time.
 
@@ -36,10 +36,10 @@ consistent and gets better over time.
 | `scripts/voice_check.py` | Optional (`scripts/setup.sh --audio`, or `--audio-gpu` for an NVIDIA GPU, which it then uses by itself): a few audio clips into `cache/<id>/audio/`, scored by an open AI-voice detector into `cache/<id>/voice_check.md`. |
 | `scripts/fetch_source.py` | One source page as text into `cache/<id>/src/`, with fair fallbacks when a site blocks scripts; prints the URL to cite. `--find` shows matches in context; `--links` lists the page's outbound links (a citations page's footnote URLs). |
 | `scripts/check_review.py` | Mechanical checks on one review: structure, links, tallies, score arithmetic, verdict rules, and the summary if there is one. |
-| `scripts/apply_job.py` | Supervisor only: re-checks a job, appends its log row, marks it applied, rebuilds the site. |
+| `scripts/apply_job.py` | Supervisor only: re-checks a job, appends its log row (first adding any column that a newer rubric needs, blank for old rows), marks it applied, rebuilds the site. |
 | `scripts/selftest.py` | Offline tests of the scoring rules, review check, merge, locks, site build and source reader, in a temporary copy that never touches `data/`. `.github/workflows/ci.yml` runs them on GitHub for every pull request and push to `main`. Run them after changing a script; when the rubric changes, update its expected scores too. |
 | `requirements.txt` + `scripts/setup.sh` | Pinned Python dependencies (yt-dlp, deno, Markdown, a bundled ffmpeg) and the script that installs them into `.venv/`. `requirements-audio.txt` (CPU PyTorch, transformers) is the optional extra for `voice_check.py`, installed with `scripts/setup.sh --audio`; `requirements-audio-gpu.txt` is the same for an NVIDIA GPU (`--audio-gpu`; setup in README.md). Keep the versions in the two files in step. The model weights go to `.models/` (git-ignored). |
-| `docker/` | Runs the scripts in a container on a Windows PC (setup in README.md). There, run the `.venv/bin/...` commands from Git Bash: they are wrappers that run inside the container. |
+| `docker/` | Runs the scripts in a container on a Windows PC (setup in README.md). There, run the `.venv/bin/...` commands from Git Bash: they are wrappers that run inside the container. For your own Python helpers outside it, first `export PYTHONUTF8=1`, or non-ASCII text fails. |
 | `cache/` | Raw downloads. Can be deleted and fetched again. |
 | `scripts/build_site.py` + `scripts/site_assets/` | Generates the website into `site/`. With `--watch` it keeps running and rebuilds whenever the data changes, also when another computer changed it. |
 | `scripts/site_service.sh` | `install` / `remove` / `status`: runs that watcher in the background (Linux with systemd), for a web server that serves `site/`. The user's choice: don't install it unasked. |
@@ -122,6 +122,7 @@ the job's `## Supervisor review`, since the check isn't independent.
       - every **❌** and every **core 🟡**: open the cited source and confirm it says what the report says;
       - **2 more claims at random**, at least one of them ✅;
       - **consistency**: is the same kind of evidence scored the same way as in earlier `data/log.csv` rows?
+      - **the bias check**: ask its questions yourself about the main points. Is a bias missing, or claimed without a named case or fact?
       - **AI-assist and authenticity**: do the listed signals justify the band and the deductions?
       - **the summary**, if there is one: check it against the transcript at the times given: "In short", every main point, and the detailed
         version. Is it what the speaker said, credited to the right person, with their own caveats? Is an important part missing or vague?
@@ -154,7 +155,9 @@ The scores, the log and the job stay as they are. A user who wants only a summar
 `data/summaries/<id>.md`; say that nothing in it was fact-checked, and release the claim. It has no page on the site until the video is reviewed.
 
 If the user disagrees with a verdict, or later evidence shows it was wrong: add a revision row
-to `data/log.csv` with the same `video_id`, `revision` + 1, and a note. Record the lesson in `data/CALIBRATION.md`.
+to `data/log.csv` with the same `video_id`, `revision` + 1, and a note. It uses the current rubric, so a review from before v5 needs a bias check, a balance score, and
+a framing score without the one-sided evidence that v4 counted there.
+If `data/log.csv` has no `balance` column yet, first run `.venv/bin/python -I scripts/apply_job.py --upgrade-log`. Record the lesson in `data/CALIBRATION.md`.
 Hold the merge lock (step 3) for these edits too.
 
 ## Worker procedure (what each fact-checker does for its one link)
@@ -245,7 +248,8 @@ disposable, and a delete command can be blocked by a safety check.
    fallback or another source. Other known copies are in `data/CALIBRATION.md` §7 (e.g. IEA reports as
    `iea.blob.core.windows.net` PDFs, DOJ releases through Reuters/AP). Use Python `re` or `--find` for context
    searches: some `grep` builds (ugrep) reject bounded repeats like `.{0,150}`.
-5. **Score** using the rubric below (calculate `accuracy` and the verdict with the formulas; show the arithmetic in the report), then write `data/reviews/<date>_<id>.md` from the template.
+5. **Score** using the rubric below: tag the claims, run the **Bias check** (under Balance) on the main points, then score (calculate `accuracy` and the verdict with the
+   formulas). Write `data/reviews/<date>_<id>.md` from the template, with the arithmetic and the bias check's results.
 6. **Summary: only if the dispatch prompt asks for one.** If `data/summaries/<id>.md` already exists, though, always bring its **Review:** notes
    in line with your findings: the site will show it, and a missing note reads as agreement. To make one,
    use `templates/summary.md` and write for someone who won't watch the video:
@@ -263,9 +267,9 @@ disposable, and a delete command can be blocked by a safety check.
      In a long part, add times inside the text too.
    - Paraphrase. Quote only short phrases where the wording matters.
 7. **Write the job hand-off** `data/jobs/<id>.md` from `templates/job.md`:
-   - the `data/log.csv` row as one CSV line that matches the `data/log.csv` header exactly (26 fields, revision 0,
+   - the `data/log.csv` row as one CSV line that matches the `templates/data/log.csv` header exactly (27 fields, revision 0,
      `report` written relative to `data/`: `reviews/<date>_<id>.md`,
-     rubric v4; quote fields containing commas);
+     rubric v5; quote fields containing commas);
    - the 3 most important findings;
    - `summary: yes` in its front matter if the prompt asked for a summary, else `summary: no`;
    - the proposed `data/channels.md` row or change;
@@ -278,7 +282,7 @@ disposable, and a delete command can be blocked by a safety check.
 8. **Self-check:** `.venv/bin/python -I scripts/check_review.py <id> --links`. Fix every ERROR, and explain any WARN in the job.
 9. **Hand back** with this short message (in single-agent mode, go on to the supervisor check instead):
    ```
-   JOB <id>: <verdict> · accuracy <x> (core/prec/framing/sourcing) · auth <a> · novelty <n> · AI <ai>% · confidence <c>
+   JOB <id>: <verdict> · accuracy <x> (core/prec/framing/sourcing) · balance <b> · auth <a> · novelty <n> · AI <ai>% · confidence <c>
    Report: data/reviews/<date>_<id>.md · Job: data/jobs/<id>.md · Summary: <data/summaries/<id>.md, or not asked for>
    Self-check: <PASS | n errors fixed, n warnings explained>
    Hard calls: <dimension: a vs b, one line each, or none>
@@ -301,7 +305,7 @@ Work in **your own new tab** (other workers may share the browser) and close it 
 - Frames: mute the video and wait until `.ad-showing` is gone (pre-roll ads block seeking), inject CSS hiding
   `.ytp-caption-window-container` and the player controls, then set `video.currentTime` and screenshot, 5–7 times.
 
-## Rubric (v4)
+## Rubric (v5)
 
 Every score gets a one-line reason. Scores are whole numbers 1–5 (5 = best) unless noted.
 The anchors below are tests, not vibes: pick the **highest level whose test the video fully passes**.
@@ -315,13 +319,17 @@ Tag each row of the claims table first (✅ / 🟡 / ❌ / ❓, core or minor). 
 |---|---|
 | 5 | Every core claim is ✅ |
 | 4 | No core ❌. Some core 🟡, but the thesis still stands exactly as stated |
-| 3 | One core ❌, **or** core 🟡s that weaken the thesis (it's only true with a caveat the video doesn't give) |
+| 3 | One core ❌, **or** core 🟡s that weaken the thesis (as worded, it's only partly true) |
 | 2 | Two or more core ❌, **or** the thesis rests on a ❌ claim |
 | 1 | The thesis itself is false |
 
+A core ❓ counts like a core 🟡: the thesis may still stand, but not with a 5.
+
 **`acc_precision`: are the numbers, dates, names and quantities right?**
+
 - A **minor slip** is off by less than 2×, a date off by under about 10%, or loose wording of a number.
 - A **major error** is off by 2× or more, the wrong order of magnitude, the wrong unit or sign, or the wrong person or event.
+- A name misspoken once, in a passage that otherwise names the subject correctly, is a minor slip. A wrong quantity counts as spoken, even if the graphic is right.
 
 | Score | Test |
 |---|---|
@@ -335,14 +343,14 @@ Interviewees' numbers count the same as the host's: the channel chose to include
 that the host reads out without correcting. A commenter's own story is ❓ unless documents are shown.
 Figures in a film or TV clip that the video uses as evidence count too.
 
-**`acc_framing`: is certainty matched to the evidence? (overstatement, missing caveats, cherry-picking)**
+**`acc_framing`: is certainty matched to the evidence? (hype, overstatement, dropped hedges; what the video leaves out is Balance)**
 | Score | Test |
 |---|---|
-| 5 | Certainty matches the evidence; caveats where needed; no hype |
+| 5 | Certainty matches the evidence; hedges where needed; no hype |
 | 4 | A hype hook or title that the body later corrects, **or** an overstatement on a side point, **or** a strong claim hedged as "some scientists think". A casual viewer still leaves with the right idea |
-| 3 | One overstatement or missing caveat **on a main point** that would leave a casual viewer with a wrong idea |
-| 2 | Systematic exaggeration, one-sided evidence, or treating correlation as cause on main points |
-| 1 | Framing built to mislead: cherry-picked, out-of-context quotes, conspiratorial |
+| 3 | An overstatement or dropped hedge **on one or more main points**, but on no more than half of them, that would leave a casual viewer with a wrong idea |
+| 2 | Systematic exaggeration: overstatement on more than half of the main points |
+| 1 | Framing built to mislead, e.g. conspiratorial, quotes out of context on a main point, or certain about what its own sources call open |
 
 **`acc_sourcing`: could a viewer check the claims?**
 | Score | Test |
@@ -363,10 +371,59 @@ not here. A 5 still needs everything in its own test.
 Text taken nearly word for word from a source the video never names rules out a 5, and those passages count as existing coverage under novelty.
 Give the timestamps and the link in the report. It is not an authenticity deduction.
 
-**`accuracy` (overall)** = 0.40·core + 0.20·precision + 0.25·framing + 0.15·sourcing, **not rounded** (v4): keep
+**`accuracy` (overall)** = 0.40·core + 0.20·precision + 0.25·framing + 0.15·sourcing, **not rounded** (since v4): keep
 the exact value, written with two decimals (3.75, 3.80, 4.00).
 Cap: if `acc_core` ≤ 2, then `accuracy` = `acc_core`. Good sourcing can't rescue a false thesis.
 `NA` for all five scores when there are no checkable factual claims (opinion, entertainment).
+
+### Balance: does the video show the evidence that matters, or only what fits its point? (v5)
+
+Accuracy asks whether what the video says is right. Balance asks what it leaves out. It is shown beside accuracy, is not part of that calculation, and limits the verdict.
+
+**Bias check (every review).** Ask these questions about every row of the claims table. The core rows are the **main points**; a minor row is a side point. If the
+video's lesson, cause or prediction isn't a row yet, make it one (within the 15).
+
+| Bias | Ask |
+|---|---|
+| Survivorship | Lessons from winners only: did failing cases do the same thing? |
+| Cherry-picking | Would another start year, place, measure or example change the conclusion? |
+| One-sided evidence (what confirmation bias looks like from outside) | What is the strongest evidence against the point, and does the video mention it? |
+| Correlation as cause | Could something else cause both, could the cause run the other way, or did several things change at once? |
+| Unrepresentative sample | Who was studied or asked, who was left out, and is the result stretched to everyone? |
+| Anecdote or vivid case | Is one memorable story standing in for how common something is? |
+| Missing base rate | Out of how many, and compared with what is normal? |
+| Regression to the mean | Was the starting point an unusual high or low that would have moved back anyway? |
+| Hindsight or outcome bias | Is a past result called obvious, or a decision judged by its result instead of what was known then? |
+| Single study | Do reviews or later studies agree, or is one striking result carrying the point? |
+| Interested source | Does a person or body cited as evidence gain from the claim, and does the video say so? (The host's own stake in a sponsor belongs under authenticity.) |
+| False balance | Is a fringe view presented as equal to a well-supported one? |
+
+- Look for the counterexample in the video's own evidence first, then in the sources already opened for the claims.
+- Count a bias only if **both** hold: you can name the missing case, fact or comparison, with a link or a timestamp, **and** knowing it would change what a casual viewer
+  concludes about that point. Every video leaves something out. "Could be biased" is not a finding, and "none found" is a valid result.
+- Count it on the row that draws the conclusion, not on the rows that are only its evidence: five true facts about winners and one lesson drawn from them is one biased row.
+- Describe what the video does, not the creator's motives.
+
+| Score | Test |
+|---|---|
+| 5 | No bias found |
+| 4 | Bias on side points only, **or** the video itself gives the missing side of a main point, but too briefly |
+| 3 | Bias on one or more main points, but on no more than half of them, **and** the thesis still has support without the biased evidence |
+| 2 | Bias on more than half of the main points, **or** the thesis has no support left once the biased evidence is set aside; level 1 doesn't apply |
+| 1 | Bias as in level 2, **and** the video hides that a source it uses says the opposite |
+
+**Which score does a fault belong to?**
+
+- *What the words say* is `acc_core` and `acc_precision`. Tag a claim row by its wording alone: ✅ if it is true as stated, even when something important is left out.
+  A bias leaves a claim unproven, not false, so it never turns a ✅ into a 🟡 or a ❌ by itself.
+- *How sure it sounds* is `acc_framing`: hype, a dropped "may" or "in mice", a guess told as fact.
+- *What it leaves out or how it picked its evidence* is Balance: the missing case, fact, comparison or other side. If a Bias check question fits, the fault goes here, even
+  when the claim also sounds too sure ("X causes Y" from a correlation, a trend from one study).
+- Score one fault once, even if several bias names fit it. A claim that is both wrong as worded and one-sided has two faults, and each counts in its own place:
+  "scores did not drop" when they did is a core ❌, and leaving out the country that contradicts the lesson is Balance.
+- Clips cut or quoted out of context are never Balance: they are an authenticity deduction, and on a main point also framing 1.
+
+`NA` when accuracy is NA.
 
 ### Authenticity: is the video what it says it is? (start at 5, subtract, minimum 1)
 - −1: the title or thumbnail promises something the video doesn't deliver, or misrepresents it
@@ -424,12 +481,14 @@ AI help isn't automatically bad: this measures likelihood, not quality.
 ### Verdict: worked out from the scores, checking each rule in order
 1. `Not assessable`: accuracy is NA
 2. `False`: `acc_core` = 1
-3. `Misleading`: `acc_core` ≤ 2, **or** `acc_framing` ≤ 2, **or** authenticity ≤ 2
+3. `Misleading`: `acc_core` ≤ 2, **or** `acc_framing` ≤ 2, **or** balance ≤ 2, **or** authenticity ≤ 2
 4. `Mixed`: `acc_core` = 3, **or** `accuracy` < 3.25
-5. `Mostly reliable`: `accuracy` < 3.75, **or** `acc_framing` = 3, **or** `acc_precision` ≤ 2
-6. `Reliable`: everything else (which means core ≥ 4, accuracy ≥ 3.75, framing ≥ 4, precision ≥ 3, authenticity ≥ 3)
+5. `Mostly reliable`: `accuracy` < 3.75, **or** `acc_framing` = 3, **or** balance = 3, **or** `acc_precision` ≤ 2
+6. `Reliable`: everything else (which means core ≥ 4, accuracy ≥ 3.75, framing ≥ 4, balance ≥ 4, precision ≥ 3, authenticity ≥ 3)
 
 The 3.25 and 3.75 cutoffs are where v3's rounding to 0.5 flipped, so v4 gives the same verdicts as v3.
+v5 gives balance the limits that framing has, because one-sided evidence used to count there. Reviews before v5 have no balance score: their rows leave it
+blank, and their framing scores include it, so compare framing across versions with care.
 
 If judgment disagrees with the rule, keep the rule's verdict, explain the disagreement in the report,
 and add it to `data/CALIBRATION.md` §6. Repeated disagreements are how the rubric gets fixed.
@@ -448,5 +507,5 @@ Always say what couldn't be inspected (for example, visuals not viewed), even wh
 - Prefer primary sources. If a claim can only be checked against other YouTubers, it counts as ❓.
 - Keep scoring consistent with past rows. If a new score breaks an earlier precedent on purpose,
   say why in `data/CALIBRATION.md`.
-- Bump the rubric version (v3 → v4, and `RUBRIC` in `scripts/check_review.py`) when the rubric changes, and record it in `data/CALIBRATION.md`. The `rubric` column in `data/log.csv` tracks which version each row used.
+- Bump the rubric version (v5 → v6, and `RUBRIC` in `scripts/check_review.py`) when the rubric changes, and record it in `data/CALIBRATION.md`. The `rubric` column in `data/log.csv` tracks which version each row used.
 - Never claim a step you couldn't do (no frames viewed, no search tool): say so in the report and lower confidence where the rubric says to.

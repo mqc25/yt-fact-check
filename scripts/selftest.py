@@ -35,8 +35,8 @@ HELD = 4  # exit code of share.py when another copy holds a lock
 ROW = {"date_reviewed": "2026-01-02", "video_id": VID, "revision": "0", "url": f"https://www.youtube.com/watch?v={VID}",
        "title": "A test, with a comma", "channel": "Test Channel", "upload_date": "2026-01-01", "duration": "10:00",
        "topic": "testing", "accuracy": "3.85", "acc_core": "4", "acc_precision": "4", "acc_framing": "4",
-       "acc_sourcing": "3", "authenticity": "5", "novelty": "3", "ai_script": "5", "ai_voice": "5", "ai_visuals": "5",
-       "ai_overall": "5", "verdict": "Reliable", "confidence": "high", "evidence": "transcript", "rubric": "v4",
+       "acc_sourcing": "3", "balance": "4", "authenticity": "5", "novelty": "3", "ai_script": "5", "ai_voice": "5", "ai_visuals": "5",
+       "ai_overall": "5", "verdict": "Reliable", "confidence": "high", "evidence": "transcript", "rubric": "v5",
        "report": REPORT, "note": ""}  # accuracy = 0.40*4 + 0.20*4 + 0.25*4 + 0.15*3
 
 CLAIMS = "\n".join(f"| {n} | Claim {n} (0:0{n}) | {'core' if n < 3 else 'minor'} | {mark} | [Source {n}](https://example.org/{n}) |"
@@ -50,16 +50,17 @@ upload_date: 2026-01-01
 duration: 10:00
 date_reviewed: 2026-01-02
 revision: 0
-rubric: v4
+rubric: v5
 ---
 
 # A test
 
-## Scores (rubric v4)
+## Scores (rubric v5)
 
 | Dimension | Score | Reason (test passed) |
 |---|---|---|
 | **Accuracy (overall)** | **3.85/5** | sum |
+| Balance | 4/5 | side point |
 | **Verdict** | **Reliable** | rule 6 |
 | **Confidence** | **high** | |
 
@@ -75,10 +76,16 @@ Invented.
 
 **Totals:** 3 ✅ · 1 🟡 · 1 ❌ · 0 ❓
 
+## Bias check
+
+Cherry-picking on a side point (0:05).
+
 ## Sources
 
 """ + "\n".join(f"- [Source {n}](https://example.org/{n})" for n in range(1, 6)) + "\n"
 
+
+TEMPLATE_BIAS = (REPO / "templates/review.md").read_text(encoding="utf-8").split("## Bias check")[1].split("\n## ")[0].strip()
 
 SUMMARY = """---
 video_id: selftest001
@@ -127,6 +134,7 @@ class Workspace(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         shutil.copytree(REPO / "scripts", self.root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(REPO / "templates/data", self.root / "templates/data")
         shutil.copytree(REPO / "templates/data", self.root / "data")
         shutil.copy(REPO / "AGENTS.md", self.root)
         (self.root / "data/reviews").mkdir()
@@ -141,7 +149,7 @@ class Workspace(unittest.TestCase):
 
     def write_review(self, body: str = BODY, **changes: str):
         line = io.StringIO()
-        header = self.log.read_text(encoding="utf-8").splitlines()[0].split(",")
+        header = (self.root / "templates/data/log.csv").read_text(encoding="utf-8").strip().split(",")
         csv.writer(line, lineterminator="").writerow([{**ROW, **changes}[k] for k in header])
         (self.root / "data" / REPORT).write_text(body, encoding="utf-8")
         (self.root / f"data/jobs/{VID}.md").write_text(
@@ -176,6 +184,18 @@ class Rubric(unittest.TestCase):
         na = dict.fromkeys(("acc_core", "acc_precision", "acc_framing", "acc_sourcing"), "NA")
         self.assertEqual(expected_scores({**na, "authenticity": "5", "rubric": "v4"}), (None, "Not assessable"))
 
+    def test_balance_limits_the_verdict_from_v5(self):
+        expected_scores = load("check_review").expected_scores
+        good = dict.fromkeys(("acc_core", "acc_precision", "acc_framing", "acc_sourcing", "authenticity"), "5")
+        for change, verdict in (({"balance": "5"}, "Reliable"), ({"balance": "4"}, "Reliable"), ({"balance": "3"}, "Mostly reliable"),
+                                ({"balance": "2"}, "Misleading"), ({"balance": "1"}, "Misleading"), ({"balance": "2", "acc_core": "1"}, "False"),
+                                ({"balance": "3", "acc_core": "3"}, "Mixed"), ({"rubric": "v4"}, "Reliable"), ({"rubric": "v4", "balance": ""}, "Reliable")):
+            with self.subTest(change):
+                (accuracy, _), got = expected_scores({**good, "rubric": "v5", **change})
+                self.assertEqual(got, verdict)
+                if "acc_core" not in change:
+                    self.assertEqual(accuracy, 5, "balance must not change accuracy")
+
     def test_same_version_everywhere(self):
         version = load("check_review").RUBRIC
         self.assertIn(f"## Rubric ({version})", (REPO / "AGENTS.md").read_text(encoding="utf-8"))
@@ -194,6 +214,15 @@ class CheckReview(Workspace):
                 ("wrong accuracy", BODY, {"accuracy": "4.00"}, "formula gives"),
                 ("wrong verdict", BODY, {"verdict": "Mixed"}, "the rules give"),
                 ("score out of range", BODY, {"novelty": "6"}, "novelty must be 1-5"),
+                ("no balance score", BODY, {"balance": ""}, "balance must be 1-5"),
+                ("balance NA with accuracy", BODY, {"balance": "NA"}, "exactly when accuracy is NA"),
+                ("balance on an old rubric", BODY.replace("rubric: v5", "rubric: v4"), {"rubric": "v4"}, "has no balance score"),
+                ("balance skipped with an old rubric", BODY, {"rubric": "v4", "balance": ""}, "must be the report's own"),
+                ("misspelled rubric", BODY.replace("rubric: v5", "rubric: 5"), {"rubric": "5", "balance": ""}, "must be the report's own"),
+                ("balance isn't a whole number", BODY.replace("| Balance | 4/5", "| Balance | 4.5/5"), {}, "says balance nothing"),
+                ("balance missing in the report", BODY.replace("| Balance | 4/5 | side point |\n", ""), {}, "says balance nothing"),
+                ("no bias check", BODY.replace("## Bias check", "## Other"), {}, "Bias check is missing, or still"),
+                ("bias check not filled in", BODY.replace("Cherry-picking on a side point (0:05).", TEMPLATE_BIAS), {}, "template's instructions"),
                 ("wrong totals", BODY.replace("3 ✅ · 1 🟡", "4 ✅ · 0 🟡"), {}, "Totals line says"),
                 ("claim without a source", BODY.replace("| ❌ | [Source 5](https://example.org/5) |", "| ❌ | well known |"), {},
                  "source cell has no link"),
@@ -335,6 +364,53 @@ class Merge(Workspace):
         code, out = self.run_script("apply_job.py", VID)
         self.assertNotEqual(code, 0, "the same revision was merged twice")
         self.assertEqual(self.rows(), [ROW])
+
+    def old_log(self):
+        """A log from before rubric v5: no balance column, one row."""
+        old = {**{k: v for k, v in ROW.items() if k != "balance"}, "video_id": "oldvideo001", "rubric": "v4", "note": 'a "quoted", note\non two lines'}
+        with open(self.log, "w", encoding="utf-8", newline="") as f:
+            out = csv.DictWriter(f, list(old))
+            out.writeheader()
+            out.writerow(old)
+        return old
+
+    def test_first_v5_merge_upgrades_an_old_log(self):
+        old = self.old_log()
+        self.write_review()
+        code, out = self.run_script("apply_job.py", VID)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.rows(), [{**old, "balance": ""}, ROW])
+        self.assertEqual(list(self.rows()[0]), load("check_review").log_fields())
+        self.assertIn("not scored", (self.root / "site/v/oldvideo001.html").read_text(encoding="utf-8"))
+        self.assertNotIn("not scored", (self.root / f"site/v/{VID}.html").read_text(encoding="utf-8"))
+
+    def test_blank_lines_and_a_byte_order_mark_are_fine(self):
+        old = self.old_log()
+        self.log.write_bytes(b"\xef\xbb\xbf" + self.log.read_bytes() + b"\r\n")
+        self.write_review()
+        code, out = self.run_script("apply_job.py", VID)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.rows(), [{**old, "balance": ""}, ROW])
+
+    def test_a_log_that_does_not_fit_is_left_alone(self):
+        for what, change in (("unknown column", lambda t: t.replace("novelty,", "novelty,sparkle,", 1)), ("short row", lambda t: t + "2026-01-02,x\r\n")):
+            self.old_log()
+            self.log.write_bytes(change(self.log.read_bytes().decode()).encode())
+            before = self.log.read_bytes()
+            self.write_review()
+            code, out = self.run_script("apply_job.py", VID)
+            with self.subTest(what):
+                self.assertNotEqual(code, 0, out)
+                self.assertEqual(self.log.read_bytes(), before)
+                self.assertFalse((self.root / "data/.locks/merge").exists(), "the merge lock was left behind")
+
+    def test_upgrade_by_hand_needs_the_lock(self):
+        old = self.old_log()
+        self.assertNotEqual(self.run_script("apply_job.py", "--upgrade-log")[0], 0)
+        self.assertEqual(self.rows(), [old])
+        self.run_script("share.py", "lock")
+        code, out = self.run_script("apply_job.py", "--upgrade-log")
+        self.assertEqual((code, self.rows()), (0, [{**old, "balance": ""}]), out)
 
     def test_bad_review_is_not_merged(self):
         self.write_review(verdict="Mixed")
