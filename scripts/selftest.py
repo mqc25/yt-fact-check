@@ -505,12 +505,29 @@ class SourceReader(unittest.TestCase):
         story = b"<html><p>" + b"The real paper. " * 100 + b"</p></html>"
         self.mod.wayback = lambda url: ("https://web.archive.org/web/2026/x", "https://web.archive.org/web/2026id_/x", "Wayback Machine snapshot")
         asked, moved = "https://old.example/v1/p1.pdf", "https://new.example/journals/"
-        short, link = b"<html><p>" + b"Browse our journals. " * 40 + b"</p>", b'<a href="/p1.pdf">Paper</a>'
-        for final, page, kept in ((moved, short, False), (moved, short + link, True), (moved, short + b"<p>" + b"Full text. " * 400, True),
-                                  ("https://old.example/v1/p1", short, True)):  # kept: it has the document, is long, or is the same site
+        short = b"<html><p>" + b"Browse our journals. " * 40 + b"</p>"
+        has_document = (b'<a href="/p1.pdf">Paper</a>', b"<a href='/p1.pdf'>Paper</a>", b"<a href=/p1.pdf>Paper</a>", b'<a href="/doi/pdf/10.1/2">Paper</a>',
+                        b'<a href="/cgi/viewcontent.cgi?article=1">Paper</a>', b'<meta name="citation_title" content="Paper">')
+        # kept, with a warning if it may be the wrong page: it has the document, is long, is on the same site, or no document was asked for
+        for url, final, page, kept, warned in ((asked, moved, short, False, False), *((asked, moved, short + d, True, b"<meta" in d) for d in has_document),
+                                               (asked, moved, short + b"<p>" + b"Full text. " * 400, True, True), (asked, "https://old.example/v1/p1", short, True, False),
+                                               ("https://old.example/node/12", moved, short, True, True), ("https://old.example/a/b", "https://new.example/n/b/c", short, True, False)):
             self.mod.http_get = lambda url, *a, **k: (final, "text/html", page) if "archive" not in url else (url, "text/html", story)
-            cite, _, text = self.mod.fetch(asked, Path(os.devnull), [])
-            self.assertEqual((cite, "The real paper." in text), (final, False) if kept else ("https://web.archive.org/web/2026/x", True))
+            log = []
+            cite, _, text = self.mod.fetch(url, Path(os.devnull), log)
+            with self.subTest(url=url, final=final, page=page[-60:]):
+                self.assertEqual((cite, "The real paper." in text), (final, False) if kept else ("https://web.archive.org/web/2026/x", True))
+                self.assertEqual(any("Check that it is the source" in line for line in log), warned, log)
+        self.mod.http_get = lambda url, *a, **k: (moved, "", short) if "archive" not in url else (url, "text/html", story)
+        self.assertIn("The real paper.", self.mod.fetch(asked, Path(os.devnull), [])[2])  # no type header: told by its content
+
+    def test_a_refused_pages_links_are_not_saved_with_the_abstract(self):
+        page = b'<html><p>' + b"Browse our journals. " * 40 + b'</p><a href="https://new.example/shop">Shop</a></html>'
+        record = json.dumps({"resultList": {"result": [{"id": "1", "title": "Paper", "abstractText": "The abstract."}]}}).encode()
+        self.mod.http_get = lambda url, *a, **k: (url, "application/json", record) if "ebi.ac.uk" in url else ("https://new.example/journals/", "text/html", page)
+        _, route, _ = self.mod.fetch("https://old.example/10.1234/abc.pdf", Path(os.devnull), [])
+        self.assertIn("abstract", route)
+        self.assertEqual(self.mod.PAGE_LINKS, [])
 
     def serve(self, *parts: bytes, trickle: bytes = b"") -> str:
         """A local site that answers one request with `parts`, then repeats `trickle` for 10 s or until the test ends."""
