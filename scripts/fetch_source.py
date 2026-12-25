@@ -412,6 +412,9 @@ def fetch(url: str, pdf_path: Path, log: list):
         if reason := dead_end(url, final):
             raise Blocked(f"{reason}: {final}")
         text = decode(final, ctype, raw, pdf_path)
+        if (DOC_URL.search(url) and "html" in ctype and not same_site(url, final) and len(text) < 3000 and not PDF_LINKS):
+            # An archive that moved sends every old PDF link to its new front page: an older copy may still have the document.
+            raise Blocked(f"document link redirected to a short page on another site, with no document on it: {final}")
         log.append(f"direct: OK ({len(text)} chars)")
         if at_home(final) and not same_site(url, final):  # a project that moved, a short link, or a dead page's new owner
             log.append(f"note: this is the home page of another site ({final}). Check that it is the source you meant.")

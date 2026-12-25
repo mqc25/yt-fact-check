@@ -501,6 +501,17 @@ class SourceReader(unittest.TestCase):
         self.assertIn("The real story.", text)
         self.assertIn("home page", log[0])
 
+    def test_document_link_to_a_moved_archives_front_page_falls_back_to_the_archive(self):
+        story = b"<html><p>" + b"The real paper. " * 100 + b"</p></html>"
+        self.mod.wayback = lambda url: ("https://web.archive.org/web/2026/x", "https://web.archive.org/web/2026id_/x", "Wayback Machine snapshot")
+        asked, moved = "https://old.example/v1/p1.pdf", "https://new.example/journals/"
+        short, link = b"<html><p>" + b"Browse our journals. " * 40 + b"</p>", b'<a href="/p1.pdf">Paper</a>'
+        for final, page, kept in ((moved, short, False), (moved, short + link, True), (moved, short + b"<p>" + b"Full text. " * 400, True),
+                                  ("https://old.example/v1/p1", short, True)):  # kept: it has the document, is long, or is the same site
+            self.mod.http_get = lambda url, *a, **k: (final, "text/html", page) if "archive" not in url else (url, "text/html", story)
+            cite, _, text = self.mod.fetch(asked, Path(os.devnull), [])
+            self.assertEqual((cite, "The real paper." in text), (final, False) if kept else ("https://web.archive.org/web/2026/x", True))
+
     def serve(self, *parts: bytes, trickle: bytes = b"") -> str:
         """A local site that answers one request with `parts`, then repeats `trickle` for 10 s or until the test ends."""
         site, over = socket.create_server(("127.0.0.1", 0)), threading.Event()
