@@ -63,14 +63,27 @@ def num(v):
         return None
 
 
+def log_fields():
+    """The current columns of log.csv. An older data/log.csv lacks the newest until apply_job.py adds them."""
+    with open(ROOT / "templates/data/log.csv", encoding="utf-8", newline="") as f:
+        return next(csv.reader(f))
+
+
+def has_balance(row):
+    """Whether this row's rubric scores balance (v5 and later)."""
+    m = re.fullmatch(r"v(\d+)", row.get("rubric") or "")
+    return bool(m) and int(m.group(1)) >= 5
+
+
 def expected_scores(row):
     """Recompute overall accuracy and verdict from the sub-scores (AGENTS.md rubric).
 
     v2/v3 round accuracy half up to 0.5; v4 keeps the exact value. The verdicts are the same either way:
-    v4's cutoffs (3.25, 3.75) sit exactly where the 0.5 rounding flipped.
+    v4's cutoffs (3.25, 3.75) sit exactly where the 0.5 rounding flipped. v5 adds balance, which limits the verdict only.
     """
     c, p, f, s = (num(row[k]) for k in ("acc_core", "acc_precision", "acc_framing", "acc_sourcing"))
     auth = num(row["authenticity"])
+    balance = num(row.get("balance")) if has_balance(row) else None
     if None in (c, p, f, s):
         return None, "Not assessable"
     raw = (40 * c + 20 * p + 25 * f + 15 * s) / 100
@@ -78,11 +91,11 @@ def expected_scores(row):
     acc = c if c <= 2 else raw if exact else Fraction(floor(raw * 2 + Fraction(1, 2)), 2)
     if c == 1:
         v = "False"
-    elif c <= 2 or f <= 2 or (auth is not None and auth <= 2):
+    elif c <= 2 or f <= 2 or any(x is not None and x <= 2 for x in (balance, auth)):
         v = "Misleading"
     elif c == 3 or raw < Fraction(13, 4):  # v3: rounded accuracy <= 3
         v = "Mixed"
-    elif raw < Fraction(15, 4) or f == 3 or p <= 2:  # v3: rounded accuracy = 3.5
+    elif raw < Fraction(15, 4) or f == 3 or balance == 3 or p <= 2:  # v3: rounded accuracy = 3.5
         v = "Mostly reliable"
     else:
         v = "Reliable"
@@ -142,7 +155,7 @@ def check_summary(text, length):
     return {u for _, u in LINK_RE.findall(body)}
 
 
-RUBRIC = "v4"  # current rubric version (AGENTS.md); bump together
+RUBRIC = "v5"  # current rubric version (AGENTS.md); bump together
 
 SOFT_404 = re.compile(r"not found|\b404\b|page you requested|page does not exist|no longer available", re.I)
 # A redirect to another host matching this is a bot wall (federalregister.gov -> unblock.federalregister.gov), not a dead page.
@@ -210,6 +223,20 @@ def check_links(urls):
             warn(f"link {code} twice: the archive is unreachable just now (re-check later): {u}")
         else:
             err(f"link {code}: {u}")
+
+
+def check_balance(row, body, origin):
+    value = row.get("balance") or ""
+    if (value == "NA") != (row["acc_core"] == "NA"):
+        err(f"{origin}: balance must be NA exactly when accuracy is NA, got {value!r}")
+    elif value not in ("NA", "1", "2", "3", "4", "5"):
+        err(f"{origin}: balance must be 1-5 or NA, got {value!r}")
+    m = re.search(r"^\|\s*\**Balance\**\s*\|\s*\**([1-5]|NA)\b", section(body, "Scores"), re.M)
+    if not m or m.group(1) != value:
+        err(f"report's scores table says balance {m.group(1) if m else 'nothing'}, {origin} says {value!r}")
+    found = section(body, "Bias check").strip()
+    if not found or found.startswith("(Ask the questions"):  # the template's own instructions
+        err("## Bias check is missing or not filled in")
 
 
 def main():
@@ -297,7 +324,7 @@ def main():
 
     # Scores row: an unmerged job hand-off first, else the latest log.csv revision
     # (once a job is applied, later revisions live only in log.csv).
-    header = next(csv.reader(open(DATA / "log.csv", encoding="utf-8")))
+    header = log_fields()
     job = DATA / "jobs" / f"{vid}.md"
     row, origin = None, None
     job_applied = job.exists() and re.search(r"^status:\s*applied", job.read_text(encoding="utf-8"), re.M)
@@ -309,7 +336,7 @@ def main():
         else:
             vals = next(csv.reader(io.StringIO(line)))
             if len(vals) != len(header):
-                err(f"job log row has {len(vals)} fields, log.csv has {len(header)} (quote fields with commas)")
+                err(f"job log row has {len(vals)} fields, templates/data/log.csv has {len(header)} (quote fields with commas)")
             else:
                 row, origin = dict(zip(header, vals)), "job log row"
     else:
@@ -328,6 +355,10 @@ def main():
             v = num(row[k])
             if row[k] != "NA" and (v is None or v not in range(1, 6)):
                 err(f"{origin}: {k} must be 1-5 or NA, got {row[k]!r}")
+        if has_balance(row):
+            check_balance(row, body, origin)
+        elif row.get("balance"):
+            err(f"{origin}: rubric {row['rubric']} has no balance score; use {RUBRIC} or leave it blank")
         for k in ("ai_script", "ai_voice", "ai_visuals", "ai_overall"):
             v = num(row[k])
             if v is None or not 0 <= v <= 100:

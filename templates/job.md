@@ -11,7 +11,7 @@ summary: no              # "yes" if the dispatch prompt asked for a summary (dat
 
 ## Log row
 
-One CSV line matching the `data/log.csv` header (26 fields, revision 0, rubric v4). Quote fields that contain commas.
+One CSV line matching the `templates/data/log.csv` header (27 fields, revision 0, rubric v5). Quote fields that contain commas.
 
 ```csv
 

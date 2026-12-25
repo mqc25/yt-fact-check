@@ -4,7 +4,7 @@ An AI-agent workspace for fact-checking YouTube videos. Paste a link and the age
 
 - pulls the transcript, channel info and sample frames;
 - checks the video's main claims against linked primary sources;
-- scores **accuracy**, **authenticity**, **novelty** and **AI-assist likelihood** with a fixed rubric;
+- scores **accuracy**, **balance** (what a video leaves out), **authenticity**, **novelty** and **AI-assist likelihood** with a fixed rubric;
 - logs the verdict and builds a small static website of all reviews.
 
 If a video is too long to watch, ask for a summary as well: a short version, plus a detailed one you can open that goes through the video

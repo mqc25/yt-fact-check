@@ -150,6 +150,12 @@ def score_tile(label, value, scale="/5", kind="score"):
     return f'<div class="tile {level}"><div class="tl">{label}</div><div class="tv">{shown}<small>{suffix}</small></div></div>'
 
 
+def balance_tile(v: dict) -> str:
+    if v.get("balance"):
+        return score_tile("Balance", v["balance"])
+    return '<div class="tile" title="Reviewed before rubric v5, which added this score"><div class="tl">Balance</div><div class="tv"><small>not scored</small></div></div>'
+
+
 def claims_bar(c: dict) -> str:
     if not c["total"]:
         return '<span class="muted">no claims table</span>'
@@ -233,7 +239,7 @@ def build_video_page(v: dict) -> str:
     rendered = md(body)
     hist_rows = "".join(
         f"<tr><td>{esc(h['revision'])}</td><td>{esc(h['date_reviewed'])}</td>"
-        f"<td>{esc(h['accuracy'])}</td><td class='muted'>{esc('/'.join(h.get(k) or '–' for k, _ in SUBS))}</td><td>{esc(h['authenticity'])}</td><td>{esc(h['novelty'])}</td>"
+        f"<td>{esc(h['accuracy'])}</td><td class='muted'>{esc('/'.join(h.get(k) or '–' for k, _ in SUBS))}</td><td>{esc(h.get('balance') or '–')}</td><td>{esc(h['authenticity'])}</td><td>{esc(h['novelty'])}</td>"
         f"<td>{esc(h['ai_overall'])}%</td><td>{esc(h['rubric'])}</td><td><span class='badge {verdict_class(h['verdict'])}'>{esc(h['verdict'])}</span></td>"
         f"<td>{esc(h['note'])}</td></tr>"
         for h in reversed(v["history"])
@@ -252,6 +258,7 @@ def build_video_page(v: dict) -> str:
       <span class="conf">Confidence: <b>{esc(v['confidence'])}</b></span></div>
     <div class="tiles">
       {score_tile('Accuracy', v['accuracy'])}
+      {balance_tile(v)}
       {score_tile('Authenticity', v['authenticity'])}
       {score_tile('Novelty', v['novelty'])}
       {score_tile('AI-assist', v['ai_overall'], kind='ai')}
@@ -271,7 +278,7 @@ def build_video_page(v: dict) -> str:
 </section>
 <article class="report">{rendered}</article>
 <section class="card"><h3>Revision history</h3>
-<div class="tablewrap"><table><thead><tr><th>Rev</th><th>Date</th><th>Acc</th><th>Core/Prec/Frame/Src</th><th>Auth</th><th>Nov</th><th>AI</th><th>Rubric</th><th>Verdict</th><th>Note</th></tr></thead>
+<div class="tablewrap"><table><thead><tr><th>Rev</th><th>Date</th><th>Acc</th><th>Core/Prec/Frame/Src</th><th>Bal</th><th>Auth</th><th>Nov</th><th>AI</th><th>Rubric</th><th>Verdict</th><th>Note</th></tr></thead>
 <tbody>{hist_rows}</tbody></table></div></section>
 """
     return page(v["title"], content, "index", depth=1)
@@ -286,7 +293,7 @@ def build_index(videos) -> str:
         {
             "id": v["video_id"], "title": v["title"], "channel": v["channel"], "url": v["url"],
             "topic": v["topic"], "upload": v["upload_date"], "reviewed": v["first_reviewed"], "seq": v["seq"],
-            "duration": v["duration"], "acc": num(v["accuracy"]), "auth": num(v["authenticity"]),
+            "duration": v["duration"], "acc": num(v["accuracy"]), "bal": num(v.get("balance")), "auth": num(v["authenticity"]),
             "nov": num(v["novelty"]), "ai": num(v["ai_overall"]), "verdict": v["verdict"],
             "vclass": verdict_class(v["verdict"]), "conf": v["confidence"], "note": v["note"],
             "rev": v["revision"], "claims": v["claims"], "rubric": v.get("rubric", ""),
@@ -336,6 +343,7 @@ def build_index(videos) -> str:
     <option value="acc_precision">Weakest precision</option>
     <option value="acc_framing">Weakest framing</option>
     <option value="acc_sourcing">Weakest sourcing</option>
+    <option value="bal">Weakest balance</option>
     <option value="wrong">Most wrong claims</option>
   </select>
   <span id="count" class="muted"></span>
@@ -360,7 +368,7 @@ def build_channels(videos) -> str:
     cards = []
     for ch, vs in sorted(groups.items(), key=lambda kv: -len(kv[1])):
         def avg(key):
-            xs = [num(x[key]) for x in vs if num(x[key]) is not None]
+            xs = [num(x.get(key)) for x in vs if num(x.get(key)) is not None]
             return f"{sum(xs) / len(xs):.1f}" if xs else "–"
         n = notes.get(ch, {})
         items = "".join(
@@ -379,6 +387,7 @@ def build_channels(videos) -> str:
     {score_tile('Avg precision', avg('acc_precision'))}
     {score_tile('Avg framing', avg('acc_framing'))}
     {score_tile('Avg sourcing', avg('acc_sourcing'))}
+    {score_tile('Avg balance', avg('balance')) if any(x.get('balance') for x in vs) else ''}
     {score_tile('Avg authenticity', avg('authenticity'))}
     {score_tile('Avg novelty', avg('novelty'))}
     {score_tile('Avg AI-assist', avg('ai_overall'), kind='ai')}

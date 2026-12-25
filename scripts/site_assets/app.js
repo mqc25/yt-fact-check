@@ -61,6 +61,7 @@
       acc: (a, b) => (b.acc ?? -1) - (a.acc ?? -1),
       "acc-": (a, b) => (a.acc ?? 99) - (b.acc ?? 99),
       ai: (a, b) => (b.ai ?? -1) - (a.ai ?? -1),
+      bal: (a, b) => (a.bal ?? 99) - (b.bal ?? 99), // reviews from before rubric v5 have none: last
       wrong: (a, b) => b.claims.wrong - a.claims.wrong,
     };
     ["acc_core", "acc_precision", "acc_framing", "acc_sourcing"].forEach((k) => {
@@ -90,7 +91,7 @@
           </div>
           <div class="right">
             <span class="badge ${it.vclass}">${esc(it.verdict)}${it.rev !== "0" ? " · rev " + esc(it.rev) : ""}</span>
-            <div class="pills">${pill("Acc", it.acc)}${pill("Auth", it.auth)}${pill("Nov", it.nov)}${pill("AI", it.ai, "%")}</div>
+            <div class="pills">${pill("Acc", it.acc)}${it.bal == null ? "" : pill("Bal", it.bal)}${pill("Auth", it.auth)}${pill("Nov", it.nov)}${pill("AI", it.ai, "%")}</div>
             ${subline(it.subs)}
             ${mini(it.claims)}
           </div>
