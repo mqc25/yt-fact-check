@@ -216,10 +216,13 @@ class CheckReview(Workspace):
                 ("score out of range", BODY, {"novelty": "6"}, "novelty must be 1-5"),
                 ("no balance score", BODY, {"balance": ""}, "balance must be 1-5"),
                 ("balance NA with accuracy", BODY, {"balance": "NA"}, "exactly when accuracy is NA"),
-                ("balance on an old rubric", BODY, {"rubric": "v4"}, "has no balance score"),
+                ("balance on an old rubric", BODY.replace("rubric: v5", "rubric: v4"), {"rubric": "v4"}, "has no balance score"),
+                ("balance skipped with an old rubric", BODY, {"rubric": "v4", "balance": ""}, "must be the report's own"),
+                ("misspelled rubric", BODY.replace("rubric: v5", "rubric: 5"), {"rubric": "5", "balance": ""}, "must be the report's own"),
+                ("balance isn't a whole number", BODY.replace("| Balance | 4/5", "| Balance | 4.5/5"), {}, "says balance nothing"),
                 ("balance missing in the report", BODY.replace("| Balance | 4/5 | side point |\n", ""), {}, "says balance nothing"),
-                ("no bias check", BODY.replace("## Bias check", "## Other"), {}, "Bias check is missing"),
-                ("bias check not filled in", BODY.replace("Cherry-picking on a side point (0:05).", TEMPLATE_BIAS), {}, "not filled in"),
+                ("no bias check", BODY.replace("## Bias check", "## Other"), {}, "Bias check is missing, or still"),
+                ("bias check not filled in", BODY.replace("Cherry-picking on a side point (0:05).", TEMPLATE_BIAS), {}, "template's instructions"),
                 ("wrong totals", BODY.replace("3 ✅ · 1 🟡", "4 ✅ · 0 🟡"), {}, "Totals line says"),
                 ("claim without a source", BODY.replace("| ❌ | [Source 5](https://example.org/5) |", "| ❌ | well known |"), {},
                  "source cell has no link"),
@@ -380,6 +383,14 @@ class Merge(Workspace):
         self.assertEqual(list(self.rows()[0]), load("check_review").log_fields())
         self.assertIn("not scored", (self.root / "site/v/oldvideo001.html").read_text(encoding="utf-8"))
         self.assertNotIn("not scored", (self.root / f"site/v/{VID}.html").read_text(encoding="utf-8"))
+
+    def test_blank_lines_and_a_byte_order_mark_are_fine(self):
+        old = self.old_log()
+        self.log.write_bytes(b"\xef\xbb\xbf" + self.log.read_bytes() + b"\r\n")
+        self.write_review()
+        code, out = self.run_script("apply_job.py", VID)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.rows(), [{**old, "balance": ""}, ROW])
 
     def test_a_log_that_does_not_fit_is_left_alone(self):
         for what, change in (("unknown column", lambda t: t.replace("novelty,", "novelty,sparkle,", 1)), ("short row", lambda t: t + "2026-01-02,x\r\n")):

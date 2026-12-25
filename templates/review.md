@@ -41,8 +41,8 @@ evidence: []        # e.g. [transcript, description, oembed, web-search, browser
 
 ## Bias check
 
-(Ask the questions in `AGENTS.md` → Balance about every main point (core row). List what you found: the bias, the row number, and the missing case, fact or comparison with a link
-or timestamp. Then the count: "2 of 7 main points". If there is nothing: "None found", and the rows you tested.)
+(Ask the questions in `AGENTS.md` → Balance about every row of the claims table. List what you found: the bias, the row number, and the missing case, fact or comparison with a link
+or timestamp. Then the count: "2 of 7 main points (core rows)". If there is nothing: "None found", and the rows you tested.)
 
 ## Authenticity notes
 

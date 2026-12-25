@@ -231,12 +231,12 @@ def check_balance(row, body, origin):
         err(f"{origin}: balance must be NA exactly when accuracy is NA, got {value!r}")
     elif value not in ("NA", "1", "2", "3", "4", "5"):
         err(f"{origin}: balance must be 1-5 or NA, got {value!r}")
-    m = re.search(r"^\|\s*\**Balance\**\s*\|\s*\**([1-5]|NA)\b", section(body, "Scores"), re.M)
+    m = re.search(r"^\|\s*\**Balance\**\s*\|\s*\**([1-5]|NA)(?![\d.])", section(body, "Scores"), re.M)
     if not m or m.group(1) != value:
         err(f"report's scores table says balance {m.group(1) if m else 'nothing'}, {origin} says {value!r}")
     found = section(body, "Bias check").strip()
-    if not found or found.startswith("(Ask the questions"):  # the template's own instructions
-        err("## Bias check is missing or not filled in")
+    if not found or "(Ask the questions in" in found:
+        err("## Bias check is missing, or still has the template's instructions")
 
 
 def main():
@@ -355,6 +355,8 @@ def main():
             v = num(row[k])
             if row[k] != "NA" and (v is None or v not in range(1, 6)):
                 err(f"{origin}: {k} must be 1-5 or NA, got {row[k]!r}")
+        if not re.fullmatch(r"v\d+", row["rubric"]) or row["rubric"] != meta.get("rubric"):
+            err(f"{origin}: rubric {row['rubric']!r} must be the report's own ({meta.get('rubric')!r}), like {RUBRIC!r}")
         if has_balance(row):
             check_balance(row, body, origin)
         elif row.get("balance"):

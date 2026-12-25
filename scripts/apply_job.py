@@ -56,15 +56,15 @@ def page_link(vid: str) -> str:
 def upgrade_log() -> None:
     """Give log.csv the current columns, blank in the rows already there. Changes nothing if a row doesn't fit."""
     log, fields = DATA / "log.csv", log_fields()
-    with open(log, encoding="utf-8", newline="") as f:
-        header, *rows = csv.reader(f)
+    with open(log, encoding="utf-8-sig", newline="") as f:  # a spreadsheet program may have added a byte-order mark
+        header, *rows = [row for row in csv.reader(f) if row]
     if header == fields:
         return
     if set(header) - set(fields):
         sys.exit(f"log.csv has columns this copy doesn't know ({', '.join(sorted(set(header) - set(fields)))}): update this copy of the repo first")
     for n, row in enumerate(rows, 2):
         if len(row) != len(header):
-            sys.exit(f"log.csv row {n} has {len(row)} fields, its header has {len(header)}: fix that row first")
+            sys.exit(f"log.csv record {n} has {len(row)} fields, its header has {len(header)}: fix that row first")
     tmp = log.with_name("log.csv.new")
     with open(tmp, "w", encoding="utf-8", newline="") as f:
         out = csv.DictWriter(f, fields, restval="")

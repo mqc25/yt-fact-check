@@ -155,7 +155,8 @@ The scores, the log and the job stay as they are. A user who wants only a summar
 `data/summaries/<id>.md`; say that nothing in it was fact-checked, and release the claim. It has no page on the site until the video is reviewed.
 
 If the user disagrees with a verdict, or later evidence shows it was wrong: add a revision row
-to `data/log.csv` with the same `video_id`, `revision` + 1, and a note. It uses the current rubric, so a review from before v5 needs a bias check and a balance score.
+to `data/log.csv` with the same `video_id`, `revision` + 1, and a note. It uses the current rubric, so a review from before v5 needs a bias check, a balance score, and
+a framing score without the one-sided evidence that v4 counted there.
 If `data/log.csv` has no `balance` column yet, first run `.venv/bin/python -I scripts/apply_job.py --upgrade-log`. Record the lesson in `data/CALIBRATION.md`.
 Hold the merge lock (step 3) for these edits too.
 
@@ -322,6 +323,8 @@ Tag each row of the claims table first (✅ / 🟡 / ❌ / ❓, core or minor). 
 | 2 | Two or more core ❌, **or** the thesis rests on a ❌ claim |
 | 1 | The thesis itself is false |
 
+A core ❓ counts like a core 🟡: the thesis may still stand, but not with a 5.
+
 **`acc_precision`: are the numbers, dates, names and quantities right?**
 
 - A **minor slip** is off by less than 2×, a date off by under about 10%, or loose wording of a number.
@@ -347,7 +350,7 @@ Figures in a film or TV clip that the video uses as evidence count too.
 | 4 | A hype hook or title that the body later corrects, **or** an overstatement on a side point, **or** a strong claim hedged as "some scientists think". A casual viewer still leaves with the right idea |
 | 3 | An overstatement or dropped hedge **on one or more main points**, but on no more than half of them, that would leave a casual viewer with a wrong idea |
 | 2 | Systematic exaggeration: overstatement on more than half of the main points |
-| 1 | Framing built to mislead, e.g. conspiratorial, or certain about what its own sources call open |
+| 1 | Framing built to mislead, e.g. conspiratorial, quotes out of context on a main point, or certain about what its own sources call open |
 
 **`acc_sourcing`: could a viewer check the claims?**
 | Score | Test |
@@ -377,8 +380,8 @@ Cap: if `acc_core` ≤ 2, then `accuracy` = `acc_core`. Good sourcing can't resc
 
 Accuracy asks whether what the video says is right. Balance asks what it leaves out. It is shown beside accuracy, is not part of that calculation, and limits the verdict.
 
-**Bias check (every review).** Ask these questions about each **main point**: every core row of the claims table. If the video's lesson, cause or prediction isn't a
-row yet, make it one (within the 15).
+**Bias check (every review).** Ask these questions about every row of the claims table. The core rows are the **main points**; a minor row is a side point. If the
+video's lesson, cause or prediction isn't a row yet, make it one (within the 15).
 
 | Bias | Ask |
 |---|---|
@@ -396,26 +399,29 @@ row yet, make it one (within the 15).
 | False balance | Is a fringe view presented as equal to a well-supported one? |
 
 - Look for the counterexample in the video's own evidence first, then in the sources already opened for the claims.
-- Count a bias only if you can name the missing case, fact or comparison, with a link or a timestamp. "Could be biased" is not a finding, and "none found" is a valid result.
+- Count a bias only if **both** hold: you can name the missing case, fact or comparison, with a link or a timestamp, **and** knowing it would change what a casual viewer
+  concludes about that point. Every video leaves something out. "Could be biased" is not a finding, and "none found" is a valid result.
+- Count it on the row that draws the conclusion, not on the rows that are only its evidence: five true facts about winners and one lesson drawn from them is one biased row.
 - Describe what the video does, not the creator's motives.
 
 | Score | Test |
 |---|---|
 | 5 | No bias found |
 | 4 | Bias on side points only, **or** the video itself gives the missing side of a main point, but too briefly |
-| 3 | Bias on one or more main points, but on no more than half of them |
-| 2 | Bias on more than half of the main points, **or** the thesis has no support left once the biased evidence is set aside |
-| 1 | As 2, **and** the video hides that a source it uses says the opposite |
+| 3 | Bias on one or more main points, but on no more than half of them, **and** the thesis still has support without the biased evidence |
+| 2 | Bias on more than half of the main points, **or** the thesis has no support left once the biased evidence is set aside; level 1 doesn't apply |
+| 1 | Bias as in level 2, **and** the video hides that a source it uses says the opposite |
 
 **Which score does a fault belong to?**
 
 - *What the words say* is `acc_core` and `acc_precision`. Tag a claim row by its wording alone: ✅ if it is true as stated, even when something important is left out.
   A bias leaves a claim unproven, not false, so it never turns a ✅ into a 🟡 or a ❌ by itself.
 - *How sure it sounds* is `acc_framing`: hype, a dropped "may" or "in mice", a guess told as fact.
-- *What it leaves out or how it picked its evidence* is Balance: the missing case, fact, comparison or other side.
+- *What it leaves out or how it picked its evidence* is Balance: the missing case, fact, comparison or other side. If a Bias check question fits, the fault goes here, even
+  when the claim also sounds too sure ("X causes Y" from a correlation, a trend from one study).
 - Score one fault once, even if several bias names fit it. A claim that is both wrong as worded and one-sided has two faults, and each counts in its own place:
   "scores did not drop" when they did is a core ❌, and leaving out the country that contradicts the lesson is Balance.
-- Clips cut or quoted out of context are an authenticity deduction, not Balance.
+- Clips cut or quoted out of context are never Balance: they are an authenticity deduction, and on a main point also framing 1.
 
 `NA` when accuracy is NA.
 
