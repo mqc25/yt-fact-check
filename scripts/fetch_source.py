@@ -92,6 +92,8 @@ class Blocked(Exception):
 # to its landing page until that page has set a session cookie.
 OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 DOC_URL = re.compile(r"\.pdf(?:$|[?#])|/pdf/?(?:$|[?#])|/stream/|/download\b|/bitstream/", re.I)
+DOC_LINK = re.compile(DOC_URL.pattern + r"|\.docx?(?:$|[?#])|/doi/e?pdf/|/pdf/\d|/viewcontent\.cgi", re.I)  # more forms, for links on a page
+ARTICLE_META = re.compile(rb"<meta\b[^<>]*citation_(?:title|pdf_url)\b", re.I)  # the page describes one paper, for search engines
 
 
 def iri_to_uri(url: str) -> str:
@@ -275,8 +277,8 @@ def decode(final: str, ctype: str, raw: bytes, pdf_path: Path) -> str:
             raise Blocked(f"only {len(text)} characters of text ({why})")
         if len(text) < WALL_MAX and WALL_TEXT.search(text):
             raise Blocked(f"only a security-check page ({len(text)} characters)")
-        PDF_LINKS[:] = sorted({urllib.parse.urljoin(final, html.unescape(h)) for h in re.findall(r'href="([^"]+)"', body)
-                               if DOC_URL.search(h)})[:8]
+        hrefs = map("".join, re.findall(r"""(?i)\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))""", body))
+        PDF_LINKS[:] = sorted({urllib.parse.urljoin(final, html.unescape(h)) for h in hrefs if DOC_LINK.search(h)})[:8]
         PAGE_LINKS[:] = page_links(body, final)
         return text
     return body
@@ -341,6 +343,7 @@ def try_europe_pmc(query: str, pdf_path: Path):
     abstract = html_to_text(h.get("abstractText", "") or "")
     if not abstract:
         return None
+    PAGE_LINKS.clear()  # they belong to a page that was tried before this record, not to the paper
     return cite, "Europe PMC abstract only (no open full text)", head + "\nABSTRACT\n" + abstract
 
 
@@ -385,6 +388,24 @@ def dead_end(url: str, final: str) -> str:
     return ""
 
 
+def moved_note(url: str, final: str) -> str:
+    """A warning when a link ended on another site, at a page that may not be the source asked for. Else ""."""
+    if same_site(url, final):
+        return ""
+    check = f"({final}). Check that it is the source you meant."
+    if at_home(final):  # a project that moved, a short link, or a dead page's new owner
+        return f"note: this is the home page of another site {check}"
+    if DOC_URL.search(url):
+        return "" if PDF_LINKS else f"note: a document link ended at a web page on another site {check}"  # with links, main() lists them
+    asked, got = urllib.parse.urlsplit(url), urllib.parse.urlsplit(final)
+    name = asked.path.strip("/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    if name and name in got.path:  # the same page at a new address, such as a blog that moved
+        return ""
+    if got.path.strip("/").count("/") < asked.path.strip("/").count("/") and not got.query and not re.search(r"\d", got.path):
+        return f"note: a deep link ended at what may be a front page of another site {check}"
+    return ""
+
+
 def slug(url: str) -> str:
     p = urllib.parse.urlparse(url)
     s = re.sub(r"[^A-Za-z0-9]+", "-", (p.netloc.replace("www.", "") + p.path).strip("/"))
@@ -412,10 +433,16 @@ def fetch(url: str, pdf_path: Path, log: list):
         if reason := dead_end(url, final):
             raise Blocked(f"{reason}: {final}")
         text = decode(final, ctype, raw, pdf_path)
+        is_page = (not raw.startswith((b"%PDF-", b"PK\x03\x04"))  # as decode() tells: some servers label a PDF as HTML
+                   and ("html" in ctype or raw.lstrip()[:15].lower().startswith((b"<!doctype", b"<html"))))
+        if (DOC_URL.search(url) and is_page and not same_site(url, final) and len(text) < 3000
+                and not PDF_LINKS and not ARTICLE_META.search(raw)):
+            # An archive that moved sends every old PDF link to its new front page: an older copy may still have the document.
+            raise Blocked(f"document link redirected to a short page on another site, with no document link found on it: {final}")
         log.append(f"direct: OK ({len(text)} chars)")
-        if at_home(final) and not same_site(url, final):  # a project that moved, a short link, or a dead page's new owner
-            log.append(f"note: this is the home page of another site ({final}). Check that it is the source you meant.")
-        return (url if DOC_URL.search(url) and "html" not in ctype else final), "direct", text
+        if is_page and (note := moved_note(url, final)):
+            log.append(note)
+        return (url if DOC_URL.search(url) and not is_page else final), "direct", text
     except Blocked as e:
         log.append(f"direct: blocked ({e})")
     except OSError as e:
