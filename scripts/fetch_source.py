@@ -423,7 +423,7 @@ def slug(url: str) -> str:
 def free_name(out_dir: Path, name: str, url: str) -> str:
     """The file name for this URL: `name`, or `name` plus a short hash if that file holds another page (?p=1 and ?p=2 share a slug)."""
     path = out_dir / f"{name}.txt"
-    first = path.read_text(encoding="utf-8").partition("\n")[0] if path.exists() else ""
+    first = path.read_text(encoding="utf-8", errors="replace").partition("\n")[0] if path.exists() else ""
     if not first.startswith("# source: ") or first == f"# source: {url}":  # text saved by hand has no header: use it as it is
         return name
     return f"{name}-{hashlib.sha256(url.encode('utf-8', 'surrogatepass')).hexdigest()[:8]}"
@@ -582,8 +582,7 @@ def main() -> None:
         print(f"\n--links ({links_path.name}):")
         print(links_path.read_text(encoding="utf-8").rstrip() if links_path.exists() else "  none saved (not an HTML page)")
     if finds:
-        page = text.partition("\n\n")[2] if text.startswith("# source: ") else text  # without the header lines
-        find(page, finds, limit=limit)
+        find(re.sub(r"\A(?:# (?:source|read via|cite): .*\n)+", "", text), finds, limit=limit)  # without the header lines
 
 
 if __name__ == "__main__":

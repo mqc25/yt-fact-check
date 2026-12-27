@@ -612,13 +612,13 @@ class SourceReader(unittest.TestCase):
         base = "https://example.org/"
         with mock.patch.object(self.mod, "fetch", side_effect=lambda url, pdf, log: (url, "direct", f"The page at {url[-1]}.")) as fetch:
             for extra in ((), ("--name", "same")):
-                for url in (base + "?p=1", base + "?p=2", base + "?p=1", base + "?p=2"):  # the second round comes from the cache
+                for url in [base + f"?p={n}" for n in (1, 2, 3)] * 2:  # the second round comes from the cache
                     code, out = self.run_main(url, "--find", "page at .", *extra)
                     with self.subTest(url, extra=extra):
                         self.assertEqual(code, 0, out)
                         self.assertIn(f"The page at {url[-1]}.", out)
-            self.assertEqual(fetch.call_count, 4)
-        self.assertEqual(len(list(src.glob("*.txt"))), 4)
+            self.assertEqual(fetch.call_count, 6)
+        self.assertEqual(len(list(src.glob("*.txt"))), 6)
 
     def test_find_skips_the_header_lines(self):
         self.temp_root()
@@ -628,6 +628,22 @@ class SourceReader(unittest.TestCase):
                 with self.subTest(state):
                     self.assertEqual(code, 0, out)
                     self.assertIn("1 match(es)", out)
+
+    def test_files_saved_by_hand(self):
+        url = "https://example.org/page"
+        saved = self.temp_root() / "cache" / VID / "src" / "example-org-page.txt"
+        saved.parent.mkdir(parents=True)
+        with mock.patch.object(self.mod, "fetch", return_value=(url, "direct", "A new copy.")) as fetch:
+            for text in ("Ore rose.\n\nMore text.", f"# source: {url}\nOre rose.\n\nMore text.", f"# source: {url}\nOre rose."):
+                saved.write_text(text, encoding="utf-8")
+                code, out = self.run_main(url, "--find", "ore rose")
+                with self.subTest(text):
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("1 match(es)", out)
+            fetch.assert_not_called()
+            saved.write_bytes(b"caf\xe9")  # not UTF-8: --refresh replaces it
+            self.assertEqual(self.run_main(url, "--refresh")[0], 0)
+            self.assertIn("A new copy.", saved.read_text(encoding="utf-8"))
 
     def test_a_trickling_site_hits_the_time_limit(self):
         self.mod.REQUEST_LIMIT = 0.5
