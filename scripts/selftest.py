@@ -607,6 +607,28 @@ class SourceReader(unittest.TestCase):
                 self.assertEqual(code, 0, out)
                 self.assertEqual("loading message" in out, flagged, out)
 
+    def test_two_urls_never_share_a_cached_copy(self):
+        src = self.temp_root() / "cache" / VID / "src"
+        base = "https://example.org/"
+        with mock.patch.object(self.mod, "fetch", side_effect=lambda url, pdf, log: (url, "direct", f"The page at {url[-1]}.")) as fetch:
+            for extra in ((), ("--name", "same")):
+                for url in (base + "?p=1", base + "?p=2", base + "?p=1", base + "?p=2"):  # the second round comes from the cache
+                    code, out = self.run_main(url, "--find", "page at .", *extra)
+                    with self.subTest(url, extra=extra):
+                        self.assertEqual(code, 0, out)
+                        self.assertIn(f"The page at {url[-1]}.", out)
+            self.assertEqual(fetch.call_count, 4)
+        self.assertEqual(len(list(src.glob("*.txt"))), 4)
+
+    def test_find_skips_the_header_lines(self):
+        self.temp_root()
+        with mock.patch.object(self.mod, "fetch", return_value=("https://example.org/ruby", "direct", "One ruby here.")):
+            for state in ("fetched", "cached"):
+                code, out = self.run_main("https://example.org/ruby", "--find", "ruby")
+                with self.subTest(state):
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("1 match(es)", out)
+
     def test_a_trickling_site_hits_the_time_limit(self):
         self.mod.REQUEST_LIMIT = 0.5
         ok = b"HTTP/1.1 200 OK\r\n"
