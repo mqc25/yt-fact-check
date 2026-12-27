@@ -527,6 +527,22 @@ class SourceReader(unittest.TestCase):
         self.mod.http_get = lambda url, *a, **k: (moved, "", short + has_document[0])
         self.assertEqual(self.mod.fetch(asked, Path(os.devnull), [])[0], moved)  # cite the page that was read
 
+    def test_an_item_sent_to_its_sites_list_page_is_flagged(self):
+        item = "https://gems.example/gallery/kenya-sapphire"
+        for asked, final, warned in ((item, "https://www.gems.example/gem-gallery/", True), (item, item + "/", False),
+                                     (item, "https://gems.example/kenya-sapphire", False), (item, "https://gems.example/stones/kenya", False),
+                                     (item, "https://gems.example/gems?id=x", False), (item, "https://gems.example/story-12", False),
+                                     (item, "https://gems.example/gems/#top", False), (item, "https://other.example/gems/#top", False),
+                                     (item, "https://other.example/gems/", True), (item, "https://gems.example/gal%C3%A9rie/", True),
+                                     (item, "https://gems.example/Kenya_Sapphire.html", False), (item + "/amp", item, False),
+                                     (item + "/print/", item, False), (item + "/index.html", item + "/", False),
+                                     ("https://gems.example/en/index.html", "https://gems.example/en/", False),
+                                     ("https://gems.example/en/home.html", "https://gems.example/", False),
+                                     ("https://gems.example/gallery", "https://gems.example/gem-gallery/", False),
+                                     ("https://gems.example/files/p1.pdf", "https://gems.example/paper", False)):
+            with self.subTest(asked=asked, final=final):
+                self.assertEqual("Check that it is the source" in self.mod.moved_note(asked, final), warned)
+
     def test_a_moved_pdf_is_read_whatever_its_type_header_says(self):
         self.mod.pdf_to_text = lambda raw, path: "[Scanned PDF]"
         self.mod.wayback = lambda url: None
