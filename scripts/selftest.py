@@ -532,6 +532,12 @@ class SourceReader(unittest.TestCase):
         for asked, final, warned in ((item, "https://www.gems.example/gem-gallery/", True), (item, item + "/", False),
                                      (item, "https://gems.example/kenya-sapphire", False), (item, "https://gems.example/stones/kenya", False),
                                      (item, "https://gems.example/gems?id=x", False), (item, "https://gems.example/story-12", False),
+                                     (item, "https://gems.example/gems/#top", False), (item, "https://other.example/gems/#top", False),
+                                     (item, "https://other.example/gems/", True), (item, "https://gems.example/gal%C3%A9rie/", True),
+                                     (item, "https://gems.example/Kenya_Sapphire.html", False), (item + "/amp", item, False),
+                                     (item + "/print/", item, False), (item + "/index.html", item + "/", False),
+                                     ("https://gems.example/en/index.html", "https://gems.example/en/", False),
+                                     ("https://gems.example/en/home.html", "https://gems.example/", False),
                                      ("https://gems.example/gallery", "https://gems.example/gem-gallery/", False),
                                      ("https://gems.example/files/p1.pdf", "https://gems.example/paper", False)):
             with self.subTest(asked=asked, final=final):

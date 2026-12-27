@@ -388,16 +388,19 @@ def dead_end(url: str, final: str) -> str:
     return ""
 
 
+SAME_PAGE = re.compile(r"/(?:index|default|home|amp|print)(?:\.\w+)?/?$", re.I)  # endings that name a version of the page above them
+
+
 def moved_note(url: str, final: str) -> str:
     """A warning when a link ended at a page that may not be the source asked for. Else ""."""
     asked, got = urllib.parse.urlsplit(url), urllib.parse.urlsplit(final)
     check = f"({final}). Check that it is the source you meant."
-    name = asked.path.strip("/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
-    renamed = not (name and name in got.path)  # else the same page at a new address, such as a blog that moved
-    shallower = (got.path.strip("/").count("/") < asked.path.strip("/").count("/") and not got.query
-                 and not got.fragment and not re.search(r"\d", got.path))
+    was, now = (SAME_PAGE.sub("", urllib.parse.unquote(u.path)).strip("/") for u in (asked, got))
+    name, place = (re.sub(r"[-_\s]", "", s).lower() for s in (was.rsplit("/", 1)[-1].rsplit(".", 1)[0], now))
+    renamed = not (name and name in place)  # else the same page at a new address, such as a blog that moved
+    shallower = now.count("/") < was.count("/") and not got.query and not got.fragment and not re.search(r"\d", now)
     if same_site(url, final):
-        if renamed and shallower and not at_home(final) and not DOC_URL.search(url):  # an item that is gone, sent to its section's list
+        if renamed and shallower and not DOC_URL.search(url):  # an item that is gone, sent to its section's list
             return f"note: a deep link ended higher up on the same site, perhaps at a list page {check}"
         return ""
     if at_home(final):  # a project that moved, a short link, or a dead page's new owner
