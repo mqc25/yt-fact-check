@@ -17,7 +17,8 @@ If every route fails, open the page in a browser (see AGENTS.md, Browser fallbac
 
 Writes cache/<videoId>/src/<name>.txt with a header that says which copy was read and which URL to cite
 (PDFs are also kept as .pdf; Word .docx files are read as text). A cached file is reused unless --refresh is given, so --find can be re-run
-without fetching again. --find prints the first 5 matches (--max N for more) with context, using Python re (case-insensitive).
+without fetching again; if the name is taken by another URL, a short hash is added to it.
+--find prints the first 5 matches (--max N for more) with context, using Python re (case-insensitive).
 A slow site can't hold it up: each request is abandoned after 60 s, and all routes together after 105 s
 (a PDF that arrives at the last moment still gets 10 s to be converted).
 For HTML pages the outbound links (in page order, with their text) go to <name>.links.txt: a footnoted
@@ -25,6 +26,7 @@ script or citations page keeps its source URLs there. --links prints that file.
 """
 import codecs
 import gzip
+import hashlib
 import http.client
 import http.cookiejar
 import html
@@ -418,6 +420,15 @@ def slug(url: str) -> str:
     return s.strip("-")[:70] or "source"
 
 
+def free_name(out_dir: Path, name: str, url: str) -> str:
+    """The file name for this URL: `name`, or `name` plus a short hash if that file holds another page (?p=1 and ?p=2 share a slug)."""
+    path = out_dir / f"{name}.txt"
+    first = path.read_text(encoding="utf-8", errors="replace").partition("\n")[0] if path.exists() else ""
+    if not first.startswith("# source: ") or first == f"# source: {url}":  # text saved by hand has no header: use it as it is
+        return name
+    return f"{name}-{hashlib.sha256(url.encode('utf-8', 'surrogatepass')).hexdigest()[:8]}"
+
+
 def fetch(url: str, pdf_path: Path, log: list):
     """Return (cite_url, route, text) or None. `log` collects one line per attempt."""
     for fetch_url, _, route in google_doc(url):  # a Doc's edit page is an app shell: export first
@@ -525,7 +536,7 @@ def main() -> None:
         sys.exit(f"not a video id: {vid!r}")
     out_dir = ROOT / "cache" / vid / "src"
     out_dir.mkdir(parents=True, exist_ok=True)
-    name = re.sub(r"[^\w.-]+", "-", name or slug(url))
+    name = free_name(out_dir, re.sub(r"[^\w.-]+", "-", name or slug(url)), url)
     txt_path, pdf_path = out_dir / f"{name}.txt", out_dir / f"{name}.pdf"
     links_path = out_dir / f"{name}.links.txt"
 
@@ -571,7 +582,7 @@ def main() -> None:
         print(f"\n--links ({links_path.name}):")
         print(links_path.read_text(encoding="utf-8").rstrip() if links_path.exists() else "  none saved (not an HTML page)")
     if finds:
-        find(text, finds, limit=limit)
+        find(re.sub(r"\A(?:# (?:source|read via|cite): .*\n)+", "", text), finds, limit=limit)  # without the header lines
 
 
 if __name__ == "__main__":
