@@ -167,15 +167,16 @@ You write **only** `cache/<id>/`, `data/reviews/<today>_<id>.md`, `data/jobs/<id
 at the same time, and the supervisor serialises all shared-file changes. Leave leftover files in `cache/` alone: it is
 disposable, and a delete command can be blocked by a safety check.
 
-1. **Read the history first**: `data/CALIBRATION.md` (§1, §2 and §5–§7 in full, in parts if it doesn't fit in one read; **search** §3 and §4,
-   which are too long to read whole), the channel's entry in `data/channels.md`, `data/log.csv`
+1. **Read the history first**: `data/CALIBRATION.md` (everything except §3 in full, in parts if it doesn't fit in one read; **search** §3,
+   by far the longest section), the channel's entry in `data/channels.md`, `data/log.csv`
    (look for similar topics or the same channel), `templates/review.md` and `templates/job.md`. In particular:
    - Use §1 *Signals* as a checklist while reading the transcript.
    - Compare draft scores against the §2 *Precedents* rows.
-   - Search §4 *Topic benchmarks* once you know the topic, for existing coverage and known myths: list its headings with
-     `grep -n "(first seen in" data/CALIBRATION.md`, then read every block that could be related, in full.
+   - Check §4 *Topic benchmarks* for existing coverage and known myths.
    - Search §3 *Reference values* once you have the claims, before looking up any number on the web. Ignore case and try several words for each
-     claim (subject, place, unit, a synonym): one search without a match doesn't mean the value isn't there.
+     claim (subject, place, unit, a synonym): one search without a match doesn't mean the value isn't there. Read the rows just above and below
+     a match too, because some rows depend on them ("same paper", "don't mix with the row above").
+   - Read the *Voice check* part at the end of §3 (if there is one yet) in full before scoring `ai_voice`: a search for a claim won't find it.
 2. **Gather evidence**, best source first:
    - **Start with `.venv/bin/python -I scripts/gather.py <url>`.** It returns within seconds with the metadata, description
      and transcript, and runs the slow scripts (channel, frames, voice check) in the background, all at once. **Don't wait
