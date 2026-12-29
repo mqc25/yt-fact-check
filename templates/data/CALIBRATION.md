@@ -1,7 +1,7 @@
 # Calibration notes
 
-This file holds what this project has learned about judging videos. Read the whole file before every
-review, and update it after every review (see AGENTS.md, Worker procedure step 7).
+This file holds what this project has learned about judging videos. Before every review, read
+§1, §2 and §5–§7 in full and search §3 and §4 (see AGENTS.md, Worker procedure step 1). Update it after every review (step 7).
 
 **Tags show where each item came from**, so you can tell tested knowledge from untested assumptions:
 
